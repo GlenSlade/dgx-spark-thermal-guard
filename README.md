@@ -30,8 +30,8 @@ what I learned.
 ### Keep the vents clear
 
 Before anything else, **check the air vents regularly and keep them free of
-dust**, not just when something goes wrong. With the box powered off, go over
-the vents with a vacuum cleaner. A partly blocked vent was the main cause of my
+dust**, not just when something goes wrong. Go over the vents with a vacuum
+cleaner. A partly blocked vent was the main cause of my
 power-offs, and no software setting makes up for one.
 
 ### How I use it
@@ -67,7 +67,8 @@ hottest thermal zone twice a second. When the zone reaches the trip temperature
 CPU core (*default 2000 MHz*). The GPU and the CPU heat the same chip, so
 capping only one isn't safe. If the box is still over the trip a minute later,
 or climbs 5 °C past it, the guard lowers both caps once, to 1200 MHz, and
-raises a "still hot" alert.
+raises a "still hot" alert. (The fast CPU cores can't go below 1378 MHz, so
+they hold there and the efficiency cores go to 1200.)
 
 It never removes a cap itself, and it never powers the box off. What happens
 next is your call.
@@ -85,7 +86,11 @@ next is your call.
 The two cap cards let you set the caps yourself, before a heavy job, so the
 guard never needs to step in. Before you set anything, they offer 2200 MHz for
 the GPU and 2400 MHz for the CPU (*defaults*). Type any value in range: GPU
-400–3003 MHz, CPU 1000–3900 MHz. A cap stays in force across reboots until you
+400–3003 MHz, CPU 1000–3900 MHz. The CPU cap applies to every core, within each
+core type's own hardware range. The ten fast cores run between 1378 and
+3900 MHz, so a CPU cap below 1378 MHz holds them at 1378. The ten efficiency
+cores top out at 2808 MHz, so a cap above that slows only the fast cores. A
+cap stays in force across reboots until you
 remove it. With a large MoE model at stock clocks, a GPU cap is what kept my box
 out of the 90s.
 
