@@ -1,0 +1,11 @@
+state.json
+cpu-state.json
+guard.json
+guard-config.json
+*.tmp
+diag-prep.json
+logs/
+__pycache__/
+*.pyc
+settings.json
+unattended.json

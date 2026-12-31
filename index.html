@@ -1,0 +1,959 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="managegpu-token" content="__MANAGEGPU_TOKEN__">
+<title>ManageGPU — DGX Spark thermal guard</title>
+<style>
+  :root {
+    --bg:#0f1115; --card:#1a1d24; --edge:#2a2f3a; --fg:#e6e9ef; --muted:#9aa4b2;
+    --ok:#3fb950; --warn:#d29922; --bad:#f85149; --accent:#58a6ff; --grid:#262b35;
+  }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f4f6fa; --card:#fff; --edge:#dfe3ea; --fg:#1a1d24; --muted:#5a6472;
+            --ok:#1a7f37; --warn:#9a6700; --bad:#cf222e; --accent:#0969da; --grid:#eceff4; }
+  }
+  * { box-sizing:border-box; }
+  body { margin:0; font:15px/1.5 system-ui,sans-serif; background:var(--bg); color:var(--fg); }
+  .wrap { max-width:1040px; margin:0 auto; padding:20px 16px 60px; }
+  header { display:flex; align-items:center; gap:14px; flex-wrap:wrap; margin-bottom:14px; }
+  h1 { font-size:20px; margin:0; }
+  .sub { color:var(--muted); font-size:13px; }
+  .badge { font-weight:700; font-size:14px; padding:5px 14px; border-radius:20px; }
+  .badge.ok   { background:color-mix(in srgb,var(--ok) 20%,transparent); color:var(--ok); }
+  .badge.warm { background:color-mix(in srgb,var(--warn) 22%,transparent); color:var(--warn); }
+  .badge.hot, .badge.attention { background:color-mix(in srgb,var(--bad) 22%,transparent); color:var(--bad); }
+  .tabs { margin-left:auto; display:flex; gap:4px; }
+  .tabs button.sel { border-color:var(--accent); color:var(--accent); }
+  .card { background:var(--card); border:1px solid var(--edge); border-radius:12px;
+          padding:16px; margin-bottom:16px; }
+  .card h2 { font-size:13px; text-transform:uppercase; letter-spacing:.05em;
+             color:var(--muted); margin:0; }
+  .alerts > div { border-radius:10px; padding:10px 14px; margin-bottom:8px; font-size:14px;
+                  display:flex; align-items:center; gap:12px; justify-content:space-between; }
+  .alerts .warn { background:color-mix(in srgb,var(--warn) 15%,transparent); border:1px solid var(--warn); }
+  .alerts .bad  { background:color-mix(in srgb,var(--bad) 15%,transparent); border:1px solid var(--bad); }
+  code { background:rgba(127,127,127,.2); padding:1px 5px; border-radius:5px; font-size:.92em; }
+  .tiles { display:grid; grid-template-columns:2fr repeat(4,1fr); gap:10px; }
+  @media (max-width:700px) { .tiles { grid-template-columns:repeat(2,1fr); } }
+  .tile { background:var(--bg); border:1px solid var(--edge); border-radius:9px; padding:10px 12px; }
+  .tile .v { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
+  .tile.big .v { font-size:34px; }
+  .tile .l, .tile .s { font-size:12px; color:var(--muted); }
+  .tile.hot  { border-color:var(--bad); }
+  .tile.warm { border-color:var(--warn); }
+  .charts { margin-top:12px; position:relative; }
+  .chart-t { font-size:12px; color:var(--muted); margin:8px 0 2px; }
+  svg.chart { width:100%; height:120px; display:block; overflow:visible; }
+  svg.chart .grid { stroke:var(--grid); stroke-width:1; }
+  svg.chart .axis { fill:var(--muted); font-size:11px; }
+  svg.chart .line { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; }
+  svg.chart .trip { stroke:var(--bad); stroke-width:1.5; stroke-dasharray:5 4; }
+  svg.chart .tripl { fill:var(--muted); font-size:11px; }
+  svg.chart .xh { stroke:var(--muted); stroke-width:1; }
+  .tip { position:absolute; pointer-events:none; background:var(--card); border:1px solid var(--edge);
+         border-radius:8px; padding:6px 10px; font-size:12px; display:none; white-space:nowrap;
+         font-variant-numeric:tabular-nums; box-shadow:0 4px 14px rgba(0,0,0,.25); }
+  .comps { display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:16px; margin-bottom:16px; }
+  .comp { display:flex; flex-direction:column; gap:10px; margin:0; }
+  .comp .head { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+  .comp .what { font-size:13px; color:var(--muted); margin:0; }
+  .facts { font-size:13px; }
+  .facts div { display:flex; justify-content:space-between; gap:10px; }
+  .facts span:first-child { color:var(--muted); white-space:nowrap; }
+  .facts span:last-child { text-align:right; word-break:break-all; }
+  .ctl { display:flex; align-items:center; gap:8px; flex-wrap:wrap; }
+  .comp details { font-size:13px; color:var(--muted); margin-top:auto; }
+  .comp details summary { cursor:pointer; }
+  .err { color:var(--bad); font-size:13px; }
+  .err:empty { display:none; }
+  .pill { font-size:12px; font-weight:600; padding:3px 10px; border-radius:20px; white-space:nowrap; }
+  .pill.good { background:color-mix(in srgb,var(--ok) 20%,transparent); color:var(--ok); }
+  .pill.warn { background:color-mix(in srgb,var(--warn) 22%,transparent); color:var(--warn); }
+  .pill.bad  { background:color-mix(in srgb,var(--bad) 20%,transparent); color:var(--bad); }
+  .pill.info { background:color-mix(in srgb,var(--accent) 20%,transparent); color:var(--accent); }
+  .pill.mut  { background:color-mix(in srgb,var(--muted) 20%,transparent); color:var(--muted); }
+  button { font:inherit; font-weight:600; border:1px solid var(--edge); border-radius:8px;
+           padding:7px 12px; background:var(--card); color:var(--fg); cursor:pointer; }
+  button:hover:not(:disabled) { border-color:var(--accent); }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.danger  { background:var(--bad); color:#fff; border-color:var(--bad); }
+  button.small { padding:3px 9px; font-size:12px; }
+  button.estop { margin-left:auto; background:var(--bad); color:#fff; border-color:var(--bad); }
+  dialog.estop { max-width:520px; background:var(--card); color:var(--fg);
+                 border:2px solid var(--bad); border-radius:12px; padding:18px 20px; }
+  dialog.estop::backdrop { background:rgba(0,0,0,.6); }
+  dialog.estop h2 { margin:0 0 8px; font-size:18px; color:var(--bad); }
+  dialog.estop ul { margin:8px 0; padding-left:20px; }
+  dialog.estop .row { display:flex; gap:10px; justify-content:flex-end; margin-top:14px; flex-wrap:wrap; }
+  input, select { font:inherit; padding:6px 8px; border-radius:8px;
+                  border:1px solid var(--edge); background:var(--bg); color:var(--fg); }
+  input[type=number] { width:84px; }
+  label.f { font-size:12px; color:var(--muted); display:flex; align-items:center; gap:6px; }
+  label.f input { font-size:15px; }
+  label.check { font-size:13px; color:var(--fg); cursor:pointer; }
+  label.check input { width:16px; height:16px; margin:0; accent-color:var(--accent); }
+  button { white-space:nowrap; }
+  .hint { font-size:12px; color:var(--muted); }
+  details.card > summary { cursor:pointer; font-size:13px; text-transform:uppercase;
+                           letter-spacing:.05em; color:var(--muted); font-weight:600; }
+  details.card[open] > summary { margin-bottom:12px; }
+  .row { display:flex; align-items:flex-start; justify-content:space-between; gap:12px;
+         padding:8px 0; border-top:1px solid var(--edge); font-size:14px; }
+  .row:first-child { border-top:0; }
+  .setup h3, .fd h3 { font-size:13px; margin:18px 0 8px; }
+  .cmdwrap { position:relative; margin:4px 0; }
+  .cmdwrap pre.cmd { margin:0; padding-right:42px; min-height:36px; }
+  button.icon { position:absolute; top:4px; right:4px; padding:4px 6px; line-height:0;
+                background:transparent; border-color:transparent; color:var(--muted); }
+  button.icon:hover:not(:disabled) { color:var(--fg); border-color:var(--edge); background:var(--card); }
+  button.icon svg { width:16px; height:16px; }
+  pre.cmd { margin:4px 0; padding:8px 10px; background:var(--bg); border:1px solid var(--edge);
+            border-radius:7px; font-size:12px; white-space:pre-wrap; word-break:break-all; }
+  .notice { background:color-mix(in srgb,var(--bad) 14%,transparent); border:1px solid var(--bad);
+            border-radius:9px; padding:10px 12px; margin-bottom:14px; font-size:13px; }
+  .fd ol { padding-left:20px; margin:0; }
+  .fd li { margin-bottom:10px; font-size:13px; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:6px; }
+  .toast { position:fixed; left:50%; bottom:22px; transform:translateX(-50%);
+           background:var(--card); border:1px solid var(--edge); border-radius:9px;
+           padding:10px 16px; opacity:0; transition:opacity .2s; pointer-events:none; max-width:90%; }
+  .toast.show { opacity:1; }
+  .toast.err { border-color:var(--bad); }
+  .foot { font-size:12px; color:var(--muted); margin-top:20px; }
+  [hidden] { display:none !important; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header>
+  <div>
+    <h1 id="host">ManageGPU</h1>
+    <div class="sub" id="gpuname">—</div>
+  </div>
+  <span class="badge" id="badge">…</span>
+  <button class="estop" id="po-open" data-always="1"
+          title="Opens a warning first. Nothing happens until you confirm.">⏻ Emergency clean power off</button>
+  <nav class="tabs">
+    <button id="tab-panel" class="sel">Control panel</button>
+    <button id="tab-fd">Field diagnostic</button>
+  </nav>
+</header>
+
+<!-- Emergency power-off: by hand only. Nothing in the app ever starts it on its own. -->
+<dialog class="estop" id="po-dlg" aria-labelledby="po-h">
+  <h2 id="po-h">⚠ Power the box off now?</h2>
+  <p>This shuts the machine down <b>cleanly but forcibly</b>, straight away:</p>
+  <ul>
+    <li>Every program is told to stop and file systems are synced and unmounted, so
+      disks are left clean.</li>
+    <li>It does <b>not</b> wait for permission: open apps, logged-in sessions and anything
+      holding a shutdown inhibitor are overridden, and a program that won't stop is
+      killed after 90 seconds. <b>Unsaved work is lost.</b></li>
+    <li>A running model, download, long job or diagnostic is cut off.</li>
+    <li>The box <b>stays off</b>. It starts again only when someone presses its power
+      button.</li>
+  </ul>
+  <p>Use it when the box is overheating or failing and you can't stop the load any other way.</p>
+  <label class="f">Type POWER OFF to confirm
+    <input id="po-text" autocomplete="off" spellcheck="false" style="width:140px"></label>
+  <div class="err" id="e-po"></div>
+  <div class="row">
+    <button id="po-cancel" data-always="1" autofocus>Cancel</button>
+    <button class="danger" id="po-go" data-always="1" disabled>Power off now</button>
+  </div>
+</dialog>
+
+<!-- ======================= CONTROL PANEL TAB ======================= -->
+<main id="panel">
+  <div class="alerts" id="alerts"></div>
+
+  <section class="card">
+    <div class="tiles">
+      <div class="tile big" id="t-zone"><div class="l">Hottest thermal zone</div>
+        <div class="v" id="v-zone">—</div><div class="s" id="s-zone"></div></div>
+      <div class="tile"><div class="l">GPU temperature</div><div class="v" id="v-gtemp">—</div>
+        <div class="s">reads below the zone (~15 °C on one unit)</div></div>
+      <div class="tile"><div class="l">SM clock</div><div class="v" id="v-clock">—</div>
+        <div class="s" id="s-clock"></div></div>
+      <div class="tile"><div class="l">GPU power</div><div class="v" id="v-power">—</div></div>
+      <div class="tile"><div class="l">GPU utilisation</div><div class="v" id="v-util">—</div></div>
+    </div>
+    <div class="charts" id="charts">
+      <div class="chart-t">Hottest zone, °C · last 30 min</div>
+      <svg class="chart" id="ch-zone" viewBox="0 0 800 120" preserveAspectRatio="none"
+           role="img" aria-label="Hottest thermal zone over the last 30 minutes"></svg>
+      <div class="chart-t">GPU power, W · last 30 min</div>
+      <svg class="chart" id="ch-power" viewBox="0 0 800 120" preserveAspectRatio="none"
+           role="img" aria-label="GPU power over the last 30 minutes"></svg>
+      <div class="tip" id="tip"></div>
+    </div>
+  </section>
+
+  <div class="comps">
+    <!-- GPU clock cap -->
+    <section class="card comp">
+      <div class="head"><h2>GPU clock cap</h2><span class="pill" id="p-cap">…</span></div>
+      <p class="what">Limits the GPU's top clock so heavy loads run cooler. At stock the GB10 boosts
+        up to 3003 MHz (about 2460 MHz sustained under heavy load). It has no power limit to set,
+        so this is the lever. The thermal guard sets this cap when it trips; you can set, change
+        or remove it here.</p>
+      <div class="ctl">
+        <input type="number" id="cap-mhz" min="400" max="3003" step="100" aria-label="Cap in MHz">
+        <span class="hint">MHz</span>
+        <button data-cap="cap" id="cap-apply">Apply cap</button>
+        <button data-cap="cap" id="cap-remove">Remove cap</button>
+      </div>
+      <div class="err" id="e-cap"></div>
+      <details><summary>Details</summary>
+        <p>Applied with <code>nvidia-smi -lgc 0,&lt;MHz&gt;</code>. A reboot wipes it;
+          <code>managegpu-boot.service</code> puts it back from <code>state.json</code>. The driver
+          can't report the cap (it always shows the 3003 MHz ceiling), so <code>state.json</code> is
+          what this panel trusts. If the SM clock runs above the cap, an alert appears.</p>
+      </details>
+    </section>
+
+    <!-- CPU clock cap -->
+    <section class="card comp">
+      <div class="head"><h2>CPU clock cap</h2><span class="pill" id="p-cpu">…</span></div>
+      <p class="what">Limits every CPU core's top speed. CPU work heats the same chip as the GPU,
+        and a GPU cap does nothing for it: a CPU-only job on the fast cores has taken the chip to
+        95 °C with the GPU idle. The thermal guard sets this cap when it trips; you can set,
+        change or remove it here.</p>
+      <div class="facts" id="f-cpu"></div>
+      <div class="ctl">
+        <input type="number" id="cpu-mhz" min="1000" max="3900" step="100" aria-label="CPU cap in MHz">
+        <span class="hint">MHz</span>
+        <button data-cap="cpucap" id="cpu-apply">Apply cap</button>
+        <button data-cap="cpucap" id="cpu-remove">Remove cap</button>
+      </div>
+      <div class="err" id="e-cpu"></div>
+      <details><summary>Details</summary>
+        <p>The GB10 has two kinds of core: ten fast Cortex-X925 (up to 3900 MHz) and ten
+          efficiency A725 (up to 2808 MHz). The cap applies to every core, but never beyond its own
+          range, so a cap above 2808 MHz slows only the fast cores, and a cap below 1378 MHz holds
+          the fast cores at 1378, the lowest they go. It sets cpufreq's
+          <code>scaling_max_freq</code> through a small root-owned helper. A reboot wipes it, and
+          <code>managegpu-boot.service</code> puts it back from <code>cpu-state.json</code>.
+          For one heavy job, pinning it to the A725 cores (CPUs 0–4 and 10–14) with
+          <code>taskset</code> also helps.</p>
+      </details>
+    </section>
+
+    <!-- Thermal guard -->
+    <section class="card comp">
+      <div class="head"><h2>Thermal guard</h2><span class="pill" id="p-guard">…</span></div>
+      <p class="what">Watches the hottest zone twice a second. The moment it reaches the trip
+        temperature, it caps <b>both the GPU and the CPU</b>: both heat the same chip, so capping one
+        alone isn't safe. It never removes a cap itself; you can remove or change either one on its
+        card afterwards.</p>
+      <div class="facts" id="f-guard"></div>
+      <div class="ctl">
+        <label class="f">trip <input type="number" id="g-temp" min="50" max="95" step="1"> °C</label>
+        <label class="f">GPU to <input type="number" id="g-mhz" min="400" max="3003" step="100"> MHz</label>
+        <label class="f">CPU to <input type="number" id="g-cpu" min="1000" max="3900" step="100"> MHz</label>
+        <button id="g-apply">Apply</button>
+      </div>
+      <div class="hint" id="g-note"></div>
+      <div class="err" id="g-warn"></div>
+      <div class="ctl"><button data-cap="guard" id="g-toggle">…</button></div>
+      <div class="err" id="e-guard"></div>
+      <details><summary>Details</summary>
+        <p>Runs as root (<code>managegpu-guard.service</code>). Settings live in
+          <code>guard-config.json</code> and take effect within a second. Turning it off also stops it
+          starting at boot. On one GB10, a 120B MoE model at stock clocks went from 75 to 97 °C in
+          about 30 s; 95–97 °C is the band in which that unit had been powering off. It trips on two
+          of the last three readings, and if it can't read the temperature for 5 s it caps anyway.
+          A cap that's already at or below the guard's setting is left alone. The caps stay across a
+          reboot, marked as set by the guard, until you remove or change them.</p>
+        <p>If the box stays hot for a minute after the caps, or climbs 5 °C past the trip, it lowers
+          them once (both to 1200 MHz) and raises a "still hot" alert: the load is heavy
+          enough to keep heating the chip even capped. The records include CPU load and memory
+          pressure. It never powers the box off; the red button in the header is there for you to
+          do that.</p>
+      </details>
+    </section>
+
+    <!-- Thermal logger -->
+    <section class="card comp">
+      <div class="head"><h2>Thermal logger</h2><span class="pill" id="p-logger">…</span></div>
+      <p class="what">Writes temperatures once a second to a file that survives a sudden power cut.
+        After an unexplained shutdown, its last lines show whether the box was overheating.</p>
+      <div class="facts" id="f-logger"></div>
+      <div class="ctl">
+        <select id="l-mode" aria-label="Logger mode">
+          <option value="full">Full (GPU + zones)</option>
+          <option value="no-gpu">No-GPU (zones only)</option>
+        </select>
+        <button class="primary" data-cap="logger" id="l-start">Start</button>
+        <button data-cap="logger" id="l-stop">Stop</button>
+      </div>
+      <label class="f check"><input type="checkbox" id="l-boot"> Start at boot</label>
+      <div class="err" id="e-logger"></div>
+      <details><summary>Details</summary>
+        <p>Runs as you (<code>managegpu-logger.service</code>), into the log folder set under
+          Setup &amp; health. Each start opens a new file. Use <b>No-GPU</b> mode during NVIDIA's field
+          diagnostic: full mode calls <code>nvidia-smi</code>, which holds the driver open and stops
+          the diagnostic from starting. It keeps running through <code>sudo init 3</code>.</p>
+      </details>
+    </section>
+
+    <!-- Reboot / update block -->
+    <section class="card comp">
+      <div class="head"><h2>Reboot / update block</h2><span class="pill" id="p-block">…</span></div>
+      <p class="what">Stops restarts, and the desktop's software updater, from killing a long job.
+        While it's on, restart does nothing: use <code>sudo poweroff</code>.</p>
+      <div class="ctl">
+        <button class="primary" data-cap="block" id="b-block">Block reboots</button>
+        <button data-cap="block" id="b-allow">Allow reboots</button>
+      </div>
+      <div class="err" id="e-block"></div>
+      <details><summary>Details (each unit)</summary>
+        <div id="b-units"></div>
+        <p class="hint">Masking PackageKit stops GNOME Software and the update notifier from
+          installing updates; a task already running finishes first. It doesn't stop apt's own
+          <code>unattended-upgrades</code>; check <code>systemctl status apt-daily-upgrade.timer</code>
+          if you use that. Any reboot an update asks for is blocked while <code>reboot.target</code> is
+          masked.</p>
+      </details>
+    </section>
+
+    <!-- Unattended run -->
+    <section class="card comp">
+      <div class="head"><h2>Unattended run</h2><span class="pill" id="p-un">…</span></div>
+      <p class="what">A one-click macro across the cards above, for leaving a long job running:
+        it blocks reboots and makes sure the thermal guard and the logger are running and start at
+        boot. Ending it undoes only what it changed.</p>
+      <div class="facts" id="f-un"></div>
+      <div class="ctl">
+        <button class="primary" data-cap="unattended" id="u-start">Start unattended run</button>
+        <button data-cap="unattended" id="u-end">End unattended run</button>
+      </div>
+      <div class="err" id="e-un"></div>
+      <details><summary>Details</summary>
+        <p>Example: an overnight LLM fine-tuning run keeps the GPU near full load for hours. An
+          automatic update could restart the box halfway through and lose the run; with nobody
+          watching, a heavy model can take the hottest zone to 95–97 °C, the band in which one GB10
+          had been powering off. Start an
+          unattended run before you leave: reboots are blocked, the guard caps the clock if the
+          hottest zone reaches its trip temperature (the run slows down rather than dies), and the
+          logger keeps a record that survives a power cut. End it when the job has finished.</p>
+        <p>It doesn't set the clock cap itself; the guard applies that only if it gets hot. If
+          something was already on (say, the guard), ending the run leaves it on. Because the guard
+          and logger are set to start at boot for the run, a power cut mid-run doesn't leave the box
+          unguarded or unlogged when it comes back. What it changed is recorded in
+          <code>unattended.json</code>.</p>
+      </details>
+    </section>
+  </div>
+
+  <details class="card setup" id="setup">
+    <summary>Setup &amp; health · <span id="setup-sum">…</span></summary>
+    <div id="setup-rows"></div>
+
+    <h3>Log folder</h3>
+    <div class="ctl">
+      <input id="logdir" style="flex:1;min-width:240px" aria-label="Log folder">
+      <button id="logdir-save">Save</button>
+    </div>
+    <p class="hint">Thermal logs and field-diagnostic runs go here. Plain characters only (no spaces,
+      $ or quotes). Restart the logger to switch folders.</p>
+
+    <h3>Installed on this system</h3>
+    <div id="inventory"></div>
+
+    <h3>Removing this tool</h3>
+    <p class="hint">The uninstaller stops and removes all three services, resets the clock, unblocks
+      reboots and removes the sudo rule. Logs and this folder are kept.</p>
+    <p class="hint" style="margin-bottom:0">Preview: lists what it would do on this machine right now,
+      and changes nothing.</p>
+    <div id="un-preview"></div>
+    <p class="hint" style="margin:10px 0 0">Uninstall for real:</p>
+    <div id="un-real"></div>
+  </details>
+</main>
+
+<!-- ======================= FIELD DIAGNOSTIC TAB ======================= -->
+<main id="fdtab" class="fd" hidden>
+  <section class="card">
+    <div class="notice">
+      ⚠️ NVIDIA's field diagnostic (<code>partnerdiag</code>) is <b>designed to hard-power-off the
+      machine</b>, and it runs from the text console with this page closed. This tab prepares for a
+      run and reviews results; it never starts the test. Full procedure:
+      <code>docs/field-diagnostic.md</code>.
+    </div>
+    <div class="notice">
+      These instructions are provided in good faith having been used in practice. They are high risk
+      steps on a machine and you should not take these steps if you do not understand them. No
+      responsibility is accepted for unintended consequences.
+    </div>
+
+    <h3>1 · Readiness</h3>
+    <p class="hint" style="margin:0 0 8px">Runs <code>scripts/preflight-partnerdiag.sh</code>, which only reads and changes
+      nothing, and lists one row per thing that has stopped a run before any test executed:
+      Secure Boot off, the GPU and CPU clock caps off, the thermal guard stopped, nothing using
+      the GPU (ollama, other CUDA programs), a backup confirmed, and the logger in no-GPU mode.
+      Checks that can only pass at the text console, once the desktop, the display driver and
+      nvidia-persistenced are stopped, show as <b>LATER</b> here rather than failing. Each failing
+      row says how to fix it, and <b>Return to stock</b> below fixes most of them in one step. It
+      never starts the diagnostic.</p>
+    <button id="fd-check">Check readiness</button>
+    <span class="hint" id="fd-check-sum" style="margin-left:8px"></span>
+    <div id="fd-rows" style="margin-top:8px"></div>
+
+    <h3>2 · Prepare</h3>
+    <div class="ctl">
+      <button class="danger" data-cap="diag" id="fd-prep">Return to stock for the test</button>
+      <button data-cap="diag" id="fd-undo">Undo prepare</button>
+    </div>
+    <p class="hint" id="fd-prep-state" style="margin:8px 0 0"></p>
+    <p class="hint" style="margin:4px 0 0">
+      Prepare stops the thermal guard (and holds it off until the next reboot, so <code>init 3</code>
+      can't restart it), removes the GPU and CPU clock caps, stops ollama, unblocks reboots and switches the logger to
+      no-GPU mode, recording what it changed. Undo puts back exactly that. Pressing Prepare again
+      keeps the original record.
+    </p>
+
+    <h3>3 · At the console</h3>
+    <p class="hint" style="margin:0 0 8px">Run these in order. The log folder is new and literal.</p>
+    <p class="hint" id="fd-installed" style="margin:0 0 8px"></p>
+    <ol id="fd-steps"></ol>
+
+    <h3>4 · Results</h3>
+    <p class="hint" style="margin:0 0 4px">From <code id="fd-logdir"></code>. Peak = hottest zone in any
+      thermal log covering the run.</p>
+    <div id="fd-runs"></div>
+    <p class="hint" style="margin:8px 0 0">An evidence bundle contains the unit's serial number:
+      fine for a support case, but don't post it publicly.</p>
+  </section>
+</main>
+
+<div class="foot">Refreshes every 2 s · localhost only · <span id="stamp"></span></div>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+const $ = id => document.getElementById(id);
+// Per-launch token the server writes into this page; actions without it are refused.
+const TOKEN = document.querySelector('meta[name="managegpu-token"]').content;
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text != null) e.textContent = text;
+  return e;
+};
+const fmt = (v, d = 0, unit = "") => v == null ? "—" : Number(v).toFixed(d) + unit;
+const when = t => t ? String(t).replace("T", " ").slice(0, 19) : "—";
+let S = null;             // last status from the server
+let busy = false;
+let setupOpened = false;
+const dirty = new Set();  // inputs the user has edited and not yet applied
+
+// Text with `code` spans, built without innerHTML.
+function richText(node, text) {
+  node.textContent = "";
+  String(text).split("`").forEach((part, i) =>
+    node.append(i % 2 ? el("code", null, part) : document.createTextNode(part)));
+  return node;
+}
+function setPill(id, cls, text) { const p = $(id); p.className = "pill " + cls; p.textContent = text; }
+function facts(id, pairs) {
+  const box = $(id); box.innerHTML = "";
+  for (const [k, v] of pairs) { const d = el("div"); d.append(el("span", null, k), el("span", null, v)); box.append(d); }
+}
+function syncInput(id, value) {
+  const i = $(id);
+  if (!dirty.has(id) && document.activeElement !== i && value != null) i.value = value;
+}
+["cap-mhz", "cpu-mhz", "g-temp", "g-mhz", "g-cpu", "logdir", "l-mode"].forEach(id =>
+  $(id).addEventListener("input", () => { dirty.add(id); applyButtons(); }));
+
+// Apply buttons are only live (and blue) when the inputs differ from what is
+// already in force, so the inputs always show the real values otherwise.
+function applyButtons() {
+  if (!S) return;
+  const g = S.guard, saved = g.config || { threshold_c: g.threshold_c, cap_mhz: g.cap_mhz, cpu_cap_mhz: g.cpu_cap_mhz };
+  const gSame = parseFloat($("g-temp").value) === Number(saved.threshold_c) &&
+                parseInt($("g-mhz").value, 10) === Number(saved.cap_mhz) &&
+                parseInt($("g-cpu").value, 10) === Number(saved.cpu_cap_mhz);
+  $("g-apply").dataset.off = gSame ? "these are the current settings: change a value to apply it" : "";
+  $("g-apply").className = gSame ? "" : "primary";
+  const cSame = S.cap.enabled && parseInt($("cap-mhz").value, 10) === Number(S.cap.mhz);
+  $("cap-apply").dataset.off = cSame ? `already capped at ${S.cap.mhz} MHz` : "";
+  $("cap-apply").className = cSame ? "" : "primary";
+  $("cap-remove").dataset.off = S.cap.enabled ? "" : "no cap is set: the GPU is at stock clocks";
+  const cpu = S.cpu || {};
+  const pSame = cpu.enabled && parseInt($("cpu-mhz").value, 10) === Number(cpu.mhz);
+  $("cpu-apply").dataset.off = pSame ? `already capped at ${cpu.mhz} MHz` : "";
+  $("cpu-apply").className = pSame ? "" : "primary";
+  $("cpu-remove").dataset.off = cpu.enabled || (cpu.mismatch || []).length ? ""
+                                : "no cap is set: the cores run at full speed";
+  gate();
+}
+// A command in a code box with a copy icon inside it, on the same line.
+const COPY_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true">' +
+  '<rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-1a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h1"/></svg>';
+const TICK_SVG = '<svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">' +
+  '<path d="M3 8.5l3.2 3L13 4.5"/></svg>';
+function cmdBlock(text) {
+  const wrap = el("div", "cmdwrap");
+  const b = el("button", "icon");
+  b.innerHTML = COPY_SVG; b.title = "Copy"; b.setAttribute("aria-label", "Copy command");
+  b.onclick = () => navigator.clipboard.writeText(text).then(() => {
+    b.innerHTML = TICK_SVG; toast("copied");
+    setTimeout(() => { b.innerHTML = COPY_SVG; }, 1500);
+  });
+  wrap.append(el("pre", "cmd", text), b);
+  return wrap;
+}
+function copyBtn(text) {
+  const b = el("button", "small", "copy");
+  b.onclick = () => navigator.clipboard.writeText(text).then(() => toast("copied"));
+  return b;
+}
+
+// ---- capability gating ---------------------------------------------------
+// A button with data-cap needs that sudo capability; data-off holds a
+// component-specific reason it can't be used right now.
+function gate() {
+  document.querySelectorAll("button").forEach(b => {
+    if (b.dataset.always) return;  // the emergency power-off never waits on another action
+    const c = S && b.dataset.cap ? S.can[b.dataset.cap] : { ok: true };
+    const off = b.dataset.off || "";
+    b.disabled = busy || !c.ok || !!off;
+    b.title = !c.ok ? c.why : off;
+  });
+}
+
+// ---- render ----------------------------------------------------------------
+const BADGE = { ok: "✓ OK", warm: "▲ Warm", hot: "⚠ Hot", attention: "⚠ Needs attention" };
+
+function render(s) {
+  S = s;
+  const m = s.metrics;
+  document.title = s.host + " · ManageGPU";
+  $("host").textContent = s.host;
+  $("gpuname").textContent = (s.gpu_name || "GPU not detected") + " · thermal guard & control panel";
+  const b = $("badge"); b.className = "badge " + s.badge; b.textContent = BADGE[s.badge] || s.badge;
+
+  // alerts
+  const al = $("alerts"); al.innerHTML = "";
+  for (const a of s.alerts) {
+    const d = el("div", a.level);
+    d.append(richText(el("span"), a.text));
+    // Buttons to undo the guard's caps, one per cap it set
+    const ALERT_BTN = { uncap: ["Remove GPU cap", "cap", "e-cap"], cpuuncap: ["Remove CPU cap", "cpucap", "e-cpu"] };
+    for (const action of a.actions || []) {
+      const [label, cap, err] = ALERT_BTN[action] || [];
+      if (!label) continue;
+      const btn = el("button", "small", label);
+      btn.dataset.cap = cap; btn.onclick = () => act(action, {}, err);
+      d.append(btn);
+    }
+    al.append(d);
+  }
+
+  // tiles
+  const z = m.hottest_zone_c;
+  $("v-zone").textContent = fmt(z, 0, " °C");
+  $("t-zone").className = "tile big" + (z != null && z >= m.trip_c ? " hot" : z != null && z >= m.warm_c ? " warm" : "");
+  $("s-zone").textContent = s.guard.active ? `guard caps GPU and CPU at ${fmt(m.trip_c)} °C` : "guard is off";
+  $("v-gtemp").textContent = fmt(m.gpu_temp_c, 0, " °C");
+  $("v-clock").textContent = fmt(m.clock_sm_mhz, 0, " MHz");
+  $("s-clock").textContent = (m.idle ? "idle · " : "") + (s.cap.enabled ? `capped at ${s.cap.mhz}` : "uncapped (max 3003)");
+  $("v-power").textContent = fmt(m.power_w, 1, " W");
+  $("v-util").textContent = fmt(m.util_pct, 0, " %");
+
+  // CPU clock cap
+  const cpu = s.cpu || { clusters: [] };
+  setPill("p-cpu", cpu.enabled ? "warn" : "info", cpu.enabled ? `Capped · ${cpu.mhz} MHz` : "Off · full speed");
+  // e.g. "Fast (10)   max 3000 · now 2931 MHz"; CPU numbers are in Details
+  facts("f-cpu", cpu.clusters.map(c => [
+    `${c.max_mhz >= 3000 ? "Fast" : "Efficient"} (${c.count})`,
+    `max ${c.limit_mhz} · now ${c.avg_mhz != null ? c.avg_mhz + " MHz" : "idle"}`,
+  ]).concat([["Load, 1 min", cpu.load1 != null ? `${cpu.load1} of ${cpu.ncpu} cores` : "—"]]));
+  if (cpu.range) { $("cpu-mhz").min = cpu.range[0]; $("cpu-mhz").max = cpu.range[1]; }
+  syncInput("cpu-mhz", cpu.mhz);
+
+  // GPU clock cap
+  setPill("p-cap", s.cap.enabled ? "warn" : "info", s.cap.enabled ? `Capped · ${s.cap.mhz} MHz` : "Off · stock clocks");
+  syncInput("cap-mhz", s.cap.mhz);
+
+  // guard
+  const g = s.guard;
+  const gCheck = s.setup.find(c => c.label === "managegpu-guard.service");
+  const gInstalled = !!gCheck && gCheck.ok;
+  if (!gInstalled) setPill("p-guard", "bad", !gCheck || gCheck.detail === "not installed" ? "Not installed"
+                                            : /uses data in/.test(gCheck.detail) ? "Wrong folder" : "Needs reinstall");
+  else if (g.active) setPill("p-guard", "good", `Armed · ${fmt(g.threshold_c)} °C`);
+  else setPill("p-guard", "warn", "Off");
+  const lt = g.last_trip;
+  facts("f-guard", [
+    ["On a trip, caps", g.cap_mhz ? `GPU ${g.cap_mhz} · CPU ${g.cpu_cap_mhz ?? "?"} MHz` : "—"],
+    ["Starts at boot", g.enabled ? "yes" : "no"],
+    ["Last trip", lt ? `${when(lt.time)} · ${fmt(lt.zone_c)} °C` : "never"],
+  ]);
+  const cfg = g.config || {};
+  syncInput("g-temp", cfg.threshold_c ?? g.threshold_c);
+  syncInput("g-mhz", cfg.cap_mhz ?? g.cap_mhz);
+  syncInput("g-cpu", cfg.cpu_cap_mhz ?? g.cpu_cap_mhz);
+  if (s.cpu && s.cpu.range) { $("g-cpu").min = s.cpu.range[0]; $("g-cpu").max = s.cpu.range[1]; }
+  $("g-toggle").textContent = g.active ? "Turn guard off" : "Turn guard on";
+  $("g-toggle").className = g.active ? "" : "primary";
+  $("g-note").textContent = g.active ? "" : "The guard is off. These settings take effect when you turn it on.";
+  $("g-warn").textContent = g.warning || "";
+  $("g-toggle").dataset.off = gInstalled ? "" : "the guard service needs (re)installing: see Setup & health";
+
+  // logger
+  const L = s.logger;
+  if (!L.installed) setPill("p-logger", "bad", "Not installed");
+  else if (L.active) setPill("p-logger", "good", `Running · ${L.mode === "no-gpu" ? "no-GPU" : "full"}`);
+  else setPill("p-logger", "info", "Stopped");
+  facts("f-logger", L.active
+    ? [["File", L.file ? L.file.split("/").pop() : "—"], ["Folder", L.log_dir], ["Size", L.size_kb != null ? L.size_kb.toLocaleString() + " KB" : "—"],
+       ["Since", L.since || "—"]]
+    : [["Folder", L.log_dir]]);
+  syncInput("l-mode", L.active && L.mode ? L.mode : L.configured_mode);
+  const lOff = L.installed ? "" : "the logger service is not installed: see Setup & health";
+  const sel = $("l-mode").value;
+  // Stopped: Start. Running: Stop, plus "Switch to …" only if another mode is picked.
+  $("l-start").textContent = !L.active ? "Start" : `Switch to ${sel === "no-gpu" ? "no-GPU" : "full"} mode`;
+  $("l-start").hidden = L.active && sel === L.mode;
+  $("l-start").dataset.off = lOff;
+  $("l-stop").hidden = !L.active;
+  $("l-stop").dataset.off = lOff;
+  if (!busy) $("l-boot").checked = !!L.enabled;
+  $("l-boot").disabled = busy || !s.can.logger.ok || !L.installed;
+  $("l-boot").parentElement.title = !s.can.logger.ok ? s.can.logger.why : lOff;
+
+  // reboot / update block
+  const masked = Object.values(s.masks).filter(Boolean).length;
+  setPill("p-block", masked ? "warn" : "info",
+          masked === 3 ? "Reboots blocked" : masked ? `Partly blocked (${masked} of 3)` : "Reboots allowed");
+  $("b-block").dataset.off = masked === 3 ? "already blocked" : "";
+  $("b-allow").dataset.off = masked === 0 ? "already allowed" : "";
+  const bu = $("b-units"); bu.innerHTML = "";
+  for (const [unit, on] of Object.entries(s.masks)) {
+    const r = el("div", "row"); const left = el("div");
+    left.append(el("code", null, unit), el("div", "hint", on ? "masked" : "not masked"));
+    const btn = el("button", "small", on ? "Unmask" : "Mask");
+    btn.dataset.cap = "block";
+    btn.onclick = () => act(on ? "unmask" : "mask", { unit }, "e-block");
+    r.append(left, btn); bu.append(r);
+  }
+
+  // unattended run
+  const u = s.unattended;
+  setPill("p-un", u ? "warn" : "info", u ? "Active" : "Not active");
+  const changed = u ? [...(u.masked || []).map(x => "masked " + x),
+                       ...(u.guard_started ? ["started guard"] : []), ...(u.guard_enabled ? ["guard on at boot"] : []),
+                       ...(u.logger_started ? ["started logger"] : []), ...(u.logger_enabled ? ["logger on at boot"] : [])] : [];
+  facts("f-un", u ? [["Since", when(u.time)], ["Changed", changed.join(", ") || "nothing (all were already on)"]] : []);
+  $("u-start").dataset.off = u ? "already active" : "";
+  $("u-end").dataset.off = u ? "" : "not active";
+
+  // setup & health
+  const bad = s.setup.filter(c => !c.ok);
+  $("setup-sum").textContent = bad.length ? `${bad.length} problem${bad.length > 1 ? "s" : ""}` : "all good";
+  if (bad.length && !setupOpened) { $("setup").open = true; setupOpened = true; }
+  const sr = $("setup-rows"); sr.innerHTML = "";
+  for (const c of s.setup) {
+    const r = el("div", "row"); const left = el("div");
+    left.append(el("div", null, c.label), el("div", "hint", c.detail));
+    if (c.fix) { const f = el("div", "hint"); f.append("Fix: ", el("code", null, c.fix), " ", copyBtn(c.fix)); left.append(f); }
+    r.append(left, el("span", "pill " + (c.ok ? "good" : "bad"), c.ok ? "✓ OK" : "✗ problem"));
+    sr.append(r);
+  }
+  syncInput("logdir", s.settings.log_dir);
+  const inv = $("inventory"); inv.innerHTML = "";
+  for (const i of s.installed) {
+    const r = el("div", "row"); const left = el("div");
+    left.append(el("div", null, i.item), el("div", "hint", i.where));
+    r.append(left, el("span", "pill mut", i.state)); inv.append(r);
+  }
+  $("un-preview").replaceChildren(cmdBlock(s.uninstall_cmds[0]));
+  $("un-real").replaceChildren(cmdBlock(s.uninstall_cmds[1]));
+
+  $("stamp").textContent = "updated " + new Date().toLocaleTimeString();
+  applyButtons();
+}
+
+// ---- 30-minute history charts ----------------------------------------------
+// Two single-series charts on one time axis (temperature and power have
+// different scales, so they never share a y-axis).
+let H = [];  // [epoch_s, zone_c, power_w, clock_mhz]
+const W = 800, CH = 120, PADL = 34, PADB = 16, PADT = 6, SPAN = 1800;
+const NS = "http://www.w3.org/2000/svg";
+const sv = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
+const xOf = (t, now) => PADL + (t - (now - SPAN)) / SPAN * (W - PADL);
+
+function drawChart(svg, idx, lo, hi, step, trip) {
+  svg.innerHTML = "";
+  const now = Date.now() / 1000;
+  const y = v => PADT + (1 - (v - lo) / (hi - lo)) * (CH - PADT - PADB);
+  for (let v = lo; v <= hi; v += step) {
+    svg.append(sv("line", { class: "grid", x1: PADL, x2: W, y1: y(v), y2: y(v) }));
+    const t = sv("text", { class: "axis", x: PADL - 6, y: y(v) + 4, "text-anchor": "end" }); t.textContent = v; svg.append(t);
+  }
+  for (const mins of [30, 20, 10, 0]) {
+    const t = sv("text", { class: "axis", x: xOf(now - mins * 60, now), y: CH - 2,
+                           "text-anchor": mins === 30 ? "start" : mins === 0 ? "end" : "middle" });
+    t.textContent = mins ? `−${mins} min` : "now"; svg.append(t);
+  }
+  if (trip != null) {
+    svg.append(sv("line", { class: "trip", x1: PADL, x2: W, y1: y(trip), y2: y(trip) }));
+    const t = sv("text", { class: "tripl", x: W - 4, y: y(trip) - 4, "text-anchor": "end" });
+    t.textContent = `guard trips at ${trip} °C`; svg.append(t);
+  }
+  let d = "", pen = false;
+  for (const p of H) {
+    const v = p[idx];
+    if (p[0] < now - SPAN || v == null) { pen = false; continue; }
+    d += (pen ? "L" : "M") + xOf(p[0], now).toFixed(1) + "," + y(Math.max(lo, Math.min(hi, v))).toFixed(1);
+    pen = true;
+  }
+  svg.append(sv("path", { class: "line", d, "vector-effect": "non-scaling-stroke" }));
+  svg.append(sv("line", { class: "xh", x1: 0, x2: 0, y1: PADT, y2: CH - PADB, visibility: "hidden",
+                          "vector-effect": "non-scaling-stroke" }));
+}
+
+function drawCharts() {
+  if (!S) return;
+  const zs = H.map(p => p[1]).filter(v => v != null), ps = H.map(p => p[2]).filter(v => v != null);
+  const trip = S.guard.active ? S.metrics.trip_c : null;
+  const zlo = Math.floor(Math.min(40, ...zs) / 10) * 10;
+  const zhi = Math.ceil(Math.max((trip ?? 90) + 5, ...zs.map(v => v + 2)) / 10) * 10;
+  drawChart($("ch-zone"), 1, zlo, zhi, 10, trip);
+  drawChart($("ch-power"), 2, 0, Math.ceil(Math.max(100, ...ps.map(v => v + 5)) / 25) * 25, 25, null);
+}
+
+function hover(ev) {
+  const box = ev.currentTarget.getBoundingClientRect();
+  const px = (ev.clientX - box.left) / box.width * W;
+  const now = Date.now() / 1000, t = now - SPAN + (px - PADL) / (W - PADL) * SPAN;
+  let best = null;
+  for (const p of H) if (!best || Math.abs(p[0] - t) < Math.abs(best[0] - t)) best = p;
+  if (!best || px < PADL || Math.abs(best[0] - t) > 10) { leave(); return; }
+  const bx = xOf(best[0], now);
+  document.querySelectorAll("svg.chart .xh").forEach(xh => {
+    xh.setAttribute("x1", bx); xh.setAttribute("x2", bx); xh.setAttribute("visibility", "visible");
+  });
+  const tip = $("tip"); tip.innerHTML = "";
+  tip.append(el("div", null, new Date(best[0] * 1000).toLocaleTimeString()),
+             el("div", null, "hottest zone " + fmt(best[1], 0, " °C")),
+             el("div", null, "GPU power " + fmt(best[2], 1, " W")),
+             el("div", null, "SM clock " + fmt(best[3], 0, " MHz")));
+  tip.style.display = "block";
+  const wrap = $("charts").getBoundingClientRect();
+  tip.style.left = Math.min(ev.clientX - wrap.left + 14, wrap.width - tip.offsetWidth - 4) + "px";
+  tip.style.top = (ev.clientY - wrap.top + 12) + "px";
+}
+function leave() {
+  $("tip").style.display = "none";
+  document.querySelectorAll("svg.chart .xh").forEach(x => x.setAttribute("visibility", "hidden"));
+}
+for (const id of ["ch-zone", "ch-power"]) {
+  $(id).addEventListener("mousemove", hover); $(id).addEventListener("mouseleave", leave);
+}
+
+// ---- actions ---------------------------------------------------------------
+function toast(msg, isErr) {
+  const t = $("toast"); t.textContent = msg;
+  t.className = "toast show" + (isErr ? " err" : "");
+  setTimeout(() => t.className = "toast", 3500);
+}
+
+// Run a whitelisted action; a failure also shows inline in the errId slot.
+async function act(action, extra = {}, errId = null, confirmText = null) {
+  if (busy) return null;
+  if (confirmText && !confirm(confirmText)) return null;
+  busy = true; gate();
+  if (errId) $(errId).textContent = "";
+  let res = null;
+  try {
+    const r = await fetch("/api/action", { method: "POST",
+                                           headers: { "Content-Type": "application/json", "X-ManageGPU-Token": TOKEN },
+                                           body: JSON.stringify({ action, ...extra }) });
+    const j = await r.json();
+    res = j.result || j;
+    toast(res.detail || (res.ok ? "done" : "failed"), !res.ok);
+    if (!res.ok && errId) $(errId).textContent = res.detail;
+    busy = false;
+    if (j.status) render(j.status);
+  } catch (e) {
+    toast("request failed: " + e, true);
+  } finally {
+    busy = false; gate();
+  }
+  return res;
+}
+
+$("cap-apply").onclick = async () => {
+  const r = await act("cap", { mhz: parseInt($("cap-mhz").value, 10) }, "e-cap");
+  if (r && r.ok) dirty.delete("cap-mhz");
+};
+$("cap-remove").onclick = () => act("uncap", {}, "e-cap");
+$("cpu-apply").onclick = async () => {
+  const r = await act("cpucap", { mhz: parseInt($("cpu-mhz").value, 10) }, "e-cpu");
+  if (r && r.ok) dirty.delete("cpu-mhz");
+};
+$("cpu-remove").onclick = () => act("cpuuncap", {}, "e-cpu");
+$("g-apply").onclick = async () => {
+  const r = await act("guard_config", { threshold_c: parseFloat($("g-temp").value),
+                                        mhz: parseInt($("g-mhz").value, 10),
+                                        cpu_mhz: parseInt($("g-cpu").value, 10) }, "e-guard");
+  if (r && r.ok) { dirty.delete("g-temp"); dirty.delete("g-mhz"); dirty.delete("g-cpu"); }
+};
+$("g-toggle").onclick = () => S.guard.active
+  ? act("guard_off", {}, "e-guard", "Turn the thermal guard off?\n\nNothing will cap the GPU " +
+        "automatically if it overheats, and it stays off after reboots until you turn it back on.")
+  : act("guard_on", {}, "e-guard");
+$("l-mode").addEventListener("change", () => { dirty.add("l-mode"); if (S) render(S); });
+$("l-start").onclick = async () => {
+  const r = await act("logger_start", { mode: $("l-mode").value }, "e-logger");
+  if (r && r.ok) dirty.delete("l-mode");
+};
+$("l-stop").onclick = () => act("logger_stop", {}, "e-logger");
+$("l-boot").onchange = async () => {
+  const want = $("l-boot").checked;
+  const r = await act(want ? "logger_boot_on" : "logger_boot_off", {}, "e-logger");
+  if (!r || !r.ok) $("l-boot").checked = !want;
+};
+$("b-block").onclick = () => act("block_all", {}, "e-block");
+$("b-allow").onclick = () => act("allow_all", {}, "e-block");
+$("u-start").onclick = () => act("unattended_start", {}, "e-un");
+$("u-end").onclick = () => act("unattended_end", {}, "e-un");
+$("logdir-save").onclick = async () => {
+  const r = await act("set_log_dir", { log_dir: $("logdir").value });
+  if (r && r.ok) dirty.delete("logdir");
+};
+
+// ---- field diagnostic tab ------------------------------------------------
+const FD_PILL = { OK: "good", FAIL: "bad", WARN: "warn", LATER: "mut" };
+
+function renderRows(rows) {
+  const box = $("fd-rows"); box.innerHTML = "";
+  for (const r of rows) {
+    const row = el("div", "row"); const left = el("div");
+    left.append(el("div", null, r.message));
+    for (const h of r.hints) left.append(el("div", "hint", h));
+    row.append(left, el("span", "pill " + (FD_PILL[r.status] || "mut"), r.status));
+    box.append(row);
+  }
+}
+
+function renderFieldiag(o) {
+  $("fd-logdir").textContent = o.log_dir;
+  $("fd-installed").textContent = (o.installed ? "" :
+    "dgx-spark-fieldiag is not installed (/opt/nvidia/dgx-spark-fieldiag). ") +
+    (o.log_path_ok ? "" : "⚠️ The log folder path contains characters partnerdiag mis-expands " +
+     "($, quotes or spaces). Change it under Setup & health.");
+  const p = o.prepared;
+  $("fd-prep-state").textContent = p
+    ? "Prepared at " + when(p.time) + (p.reprepared ? " (prepared again at " + when(p.reprepared) + "; the original record is kept)" : "") +
+      ": cap was " + (p.cap.enabled ? p.cap.mhz + " MHz" : "off") +
+      "; stopped " + (p.stopped.length ? p.stopped.join(", ") : "nothing") +
+      (p.logger ? "; logger was " + (p.logger.active ? "running (" + p.logger.mode + ")" : "stopped") : "") +
+      ". Undo puts that back."
+    : "Not prepared.";
+  const ol = $("fd-steps"); ol.innerHTML = "";
+  for (const s of o.steps) {
+    const li = el("li", null, s.label);
+    li.append(cmdBlock(s.cmd)); ol.append(li);
+  }
+  const box = $("fd-runs"); box.innerHTML = "";
+  if (!o.runs.length) box.append(el("p", "hint", "No runs found."));
+  for (const r of o.runs) {
+    const row = el("div", "row"); const left = el("div");
+    left.append(el("div", null, r.name + " · " + (r.start || r.end).replace("T", " ").slice(0, 16)));
+    const cls = r.verdict.startsWith("PASS") ? "good" : r.verdict.startsWith("FAIL") ? "bad" : "mut";
+    const chips = el("div", "chips");
+    chips.append(el("span", "pill " + cls, r.verdict));
+    for (const t of r.tests) {
+      const c = el("span", "pill " + (t.ok ? "good" : "bad"), t.test);
+      if (!t.ok) c.title = t.result;
+      chips.append(c);
+    }
+    if (r.peak) chips.append(el("span", "pill " + (r.peak.zone_c >= 95 ? "bad" : r.peak.zone_c >= 90 ? "warn" : "mut"),
+                                "peak " + r.peak.zone_c + " °C"));
+    left.append(chips);
+    if (r.bundle) left.append(el("div", "hint", "bundle: " + r.bundle));
+    const b = el("button", "small", r.bundle ? "Rebuild bundle" : "Build bundle");
+    b.onclick = async () => { await act("diag_bundle", { run: r.name }); loadFieldiag(); };
+    row.append(left, b); box.append(row);
+  }
+  gate();
+}
+async function loadFieldiag() {
+  try { renderFieldiag(await (await fetch("/api/fieldiag")).json()); } catch (e) {}
+}
+$("fd-check").onclick = async () => {
+  const res = await act("preflight");
+  if (res && res.rows) { renderRows(res.rows); $("fd-check-sum").textContent = res.detail; }
+};
+$("fd-prep").onclick = async () => {
+  await act("diag_prep", {}, null, "Return to stock for the field diagnostic?\n\n" +
+    "This stops the thermal guard, removes the GPU cap, stops ollama, unblocks reboots and puts the " +
+    "logger in no-GPU mode. The GPU runs unprotected until you undo this or reboot.");
+  loadFieldiag();
+};
+$("fd-undo").onclick = async () => { await act("diag_undo"); loadFieldiag(); };
+
+// ---- tabs & refresh ----------------------------------------------------------
+function showTab(fd) {
+  $("panel").hidden = fd; $("fdtab").hidden = !fd;
+  $("tab-panel").classList.toggle("sel", !fd); $("tab-fd").classList.toggle("sel", fd);
+  history.replaceState(null, "", fd ? "#fieldiag" : location.pathname);
+  if (fd) loadFieldiag();
+}
+// ---- emergency power-off (by hand only) --------------------------------------
+// Sent directly, not through act(): it must work even while another action is
+// still running, and the server runs it without waiting for that one.
+const PO_WORD = "POWER OFF";
+$("po-open").onclick = () => {
+  $("po-text").value = ""; $("po-go").disabled = true;
+  const c = S && S.can ? S.can.power : null;  // checked with sudo -l, never run
+  $("e-po").textContent = c && !c.ok ? "This account isn't allowed to power off through sudo: " + c.why : "";
+  $("po-dlg").showModal(); $("po-cancel").focus();
+};
+$("po-cancel").onclick = () => $("po-dlg").close();
+$("po-text").oninput = () => { $("po-go").disabled = $("po-text").value.trim() !== PO_WORD; };
+$("po-go").onclick = async () => {
+  if ($("po-text").value.trim() !== PO_WORD) return;
+  $("po-go").disabled = true; $("e-po").textContent = "";
+  try {
+    const r = await fetch("/api/action", { method: "POST",
+      headers: { "Content-Type": "application/json", "X-ManageGPU-Token": TOKEN },
+      body: JSON.stringify({ action: "emergency_poweroff", confirm: PO_WORD }) });
+    const j = await r.json(); const res = j.result || j;
+    if (res.ok) { $("po-dlg").close(); toast(res.detail); }
+    else { $("e-po").textContent = res.detail; $("po-go").disabled = false; }
+  } catch (e) {
+    // the box may already be going down and have dropped the connection
+    $("e-po").textContent = "no reply (" + e + "): if the box is shutting down, that is expected";
+  }
+};
+
+$("tab-panel").onclick = () => showTab(false);
+$("tab-fd").onclick = () => showTab(true);
+
+async function refresh() {
+  try {
+    const [st, hi] = await Promise.all([fetch("/api/status"), fetch("/api/history")]);
+    const status = await st.json();
+    if (!busy) render(status);
+    H = (await hi.json()).points;
+    drawCharts();
+  } catch (e) {
+    $("stamp").textContent = "dashboard server not responding";
+  }
+}
+showTab(location.hash === "#fieldiag");
+refresh();
+setInterval(refresh, 2000);
+</script>
+</body>
+</html>

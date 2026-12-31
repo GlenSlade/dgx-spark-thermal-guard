@@ -1,0 +1,61 @@
+# Narrow passwordless sudo for the ManageGPU dashboard.
+#
+# The dashboard runs as your normal user and shells out via `sudo -n` for these
+# exact commands only. The thermal guard and boot service run as root under
+# systemd and need nothing here.
+#
+# Install (replace YOURUSER first, and always syntax-check before installing).
+# The file is staged under /etc/sudoers.d with a dot in its name, which sudo
+# ignores, so nothing can swap it between the check and the install:
+#   sed "s/YOURUSER/$USER/" sudoers.d/managegpu.example | sudo tee /etc/sudoers.d/managegpu.new >/dev/null
+#   sudo chmod 0440 /etc/sudoers.d/managegpu.new
+#   sudo visudo -cf /etc/sudoers.d/managegpu.new && sudo mv /etc/sudoers.d/managegpu.new /etc/sudoers.d/managegpu
+#
+# Remove: sudo rm /etc/sudoers.d/managegpu
+
+# GPU clock cap: lock to 0,<3-4 digit MHz>, or reset to stock.
+Cmnd_Alias MANAGEGPU_CAP = /usr/bin/nvidia-smi -lgc 0\,[0-9][0-9][0-9], \
+                           /usr/bin/nvidia-smi -lgc 0\,[0-9][0-9][0-9][0-9], \
+                           /usr/bin/nvidia-smi -rgc
+
+# CPU clock cap: the root-owned helper, with a 4-digit MHz or "off" only.
+Cmnd_Alias MANAGEGPU_CPUCAP = /usr/local/lib/dgx-spark-thermal-guard/managegpu-cpucap.sh [1-9][0-9][0-9][0-9], \
+                              /usr/local/lib/dgx-spark-thermal-guard/managegpu-cpucap.sh off
+
+# Reboot / update block.
+Cmnd_Alias MANAGEGPU_MASK = /usr/bin/systemctl mask reboot.target, \
+                            /usr/bin/systemctl unmask reboot.target, \
+                            /usr/bin/systemctl mask packagekit.service, \
+                            /usr/bin/systemctl unmask packagekit.service, \
+                            /usr/bin/systemctl mask ctrl-alt-del.target, \
+                            /usr/bin/systemctl unmask ctrl-alt-del.target
+
+# Thermal guard on/off buttons (persistent), and the unattended run's
+# separate "on at boot" / "running" steps.
+Cmnd_Alias MANAGEGPU_GUARD = /usr/bin/systemctl enable --now managegpu-guard.service, \
+                             /usr/bin/systemctl disable --now managegpu-guard.service, \
+                             /usr/bin/systemctl enable managegpu-guard.service, \
+                             /usr/bin/systemctl disable managegpu-guard.service, \
+                             /usr/bin/systemctl start managegpu-guard.service, \
+                             /usr/bin/systemctl stop managegpu-guard.service
+
+# Thermal logger: start/stop, apply a mode change, start at boot.
+Cmnd_Alias MANAGEGPU_LOGGER = /usr/bin/systemctl restart managegpu-logger.service, \
+                              /usr/bin/systemctl start managegpu-logger.service, \
+                              /usr/bin/systemctl stop managegpu-logger.service, \
+                              /usr/bin/systemctl enable managegpu-logger.service, \
+                              /usr/bin/systemctl disable managegpu-logger.service
+
+# Field-diagnostic Prepare / Undo: hold the guard off until the next reboot (so
+# `init 3` can't restart it), and stop/restart ollama.
+Cmnd_Alias MANAGEGPU_DIAG = /usr/bin/systemctl mask --runtime managegpu-guard.service, \
+                            /usr/bin/systemctl unmask --runtime managegpu-guard.service, \
+                            /usr/bin/systemctl stop ollama.service, \
+                            /usr/bin/systemctl start ollama.service
+
+# Emergency power-off button (by hand only, after a typed confirmation): a
+# clean systemd shutdown that ignores inhibitor locks. Leave this alias out if
+# you don't want the dashboard able to power the box off.
+Cmnd_Alias MANAGEGPU_POWER = /usr/bin/systemctl poweroff --no-block --check-inhibitors=no
+
+YOURUSER ALL=(root) NOPASSWD: MANAGEGPU_CAP, MANAGEGPU_CPUCAP, MANAGEGPU_MASK, MANAGEGPU_GUARD, MANAGEGPU_LOGGER, MANAGEGPU_DIAG, MANAGEGPU_POWER
