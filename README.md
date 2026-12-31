@@ -31,8 +31,8 @@ what I learned.
 
 Before anything else, **check the air vents regularly and keep them free of
 dust**, not just when something goes wrong. Go over the vents with a vacuum
-cleaner. A partly blocked vent was the main cause of my
-power-offs, and no software setting makes up for one.
+cleaner. A partly blocked vent was the main cause of my first power-off
+problems, and no software setting makes up for one.
 
 ### How I use it
 
@@ -446,43 +446,51 @@ and this dashboard shut down.
 
 Set the log folder (Setup & health) to wherever you keep diagnostic logs.
 
-## Turning it off
+## Turning the tool off
 
-Everything ManageGPU can put on a system:
+Switch off one piece at a time, or remove the whole tool.
 
+**One piece at a time.** Each stays off across reboots until you turn it back
+on.
+
+- **Thermal guard:** **Turn guard off** on its card, or
+  `python3 manage_gpu.py guard off`.
+- **Logger:** **Stop** on its card, and untick **Start at boot**.
+- **Clock caps:** **Remove cap** on the GPU and CPU cards. From then on, the
+  boot service leaves both at stock.
+- **Reboot block:** **Allow reboots** on its card.
+
+**Remove everything:**
+
+```bash
+./uninstall.sh --dry-run   # preview: lists every change; needs no sudo, changes nothing
+sudo ./uninstall.sh        # the full uninstall
+```
+
+The uninstall:
+- stops and removes the three services and the root-owned copy of the code;
+- resets the GPU and CPU clocks to stock;
+- lifts the reboot block;
+- removes the sudo rule.
+
+If a job is running, check the preview first: afterwards the GPU runs at stock
+clocks with no guard, and reboots are allowed again. The uninstall leaves this
+folder and your logs for you to delete. Both commands are also on the dashboard,
+with copy buttons, under **Setup & health → Removing this tool**.
+
+**What the tool puts on a system**, for reference. **Setup & health → Installed
+on this system** shows the live state of each item.
 - three systemd units in `/usr/local/lib/systemd/system`:
   `managegpu-guard.service`, `managegpu-boot.service` and
   `managegpu-logger.service`;
-- the root-owned copy of the code they run, `/usr/local/lib/dgx-spark-thermal-guard/`;
-- the GPU clock cap and the CPU clock cap;
+- the root-owned copy of the code they run, in
+  `/usr/local/lib/dgx-spark-thermal-guard/`;
+- the GPU and CPU clock caps;
 - the reboot/update masks;
-- the optional `/etc/sudoers.d/managegpu`.
+- the optional sudo rule, `/etc/sudoers.d/managegpu`.
 
-There are no kernel modules, cron jobs or packages. The dashboard listens only on
-127.0.0.1, and only while you run it. **Setup & health → Installed on this
-system** shows the live state of each item.
-
-- **Stop auto-capping:** the guard card's **Turn guard off**, or
-  `python3 manage_gpu.py guard off`. It stays off after reboots.
-- **Stop logging:** the logger card's **Stop** (and untick **Start at boot**).
-- **Run at stock:** **Remove cap** on both cap cards. The boot service then
-  resets the GPU to stock at every boot and leaves the CPU cores alone.
-- **Remove everything** and put the box back to stock:
-
-  ```bash
-  ./uninstall.sh --dry-run     # shows exactly what it would do; changes nothing
-  sudo ./uninstall.sh
-  ```
-
-  The preview needs no `sudo`. It lets you check what a root script will touch
-  before you run it, and shows the two effects that matter mid-job: the GPU goes
-  back to stock clocks with no guard, and reboots are unblocked. Both commands
-  are on the dashboard under **Setup & health → Removing this tool**, with copy
-  buttons.
-  It stops and removes all three units and the root-owned copy, resets the
-  GPU clocks and the CPU cores to full speed, unmasks the three units and removes the sudoers rule. It leaves this
-  folder and your logs for you to delete, and hands back any root-owned files an
-  older version left here, so `rm -rf` works.
+Nothing else: no kernel modules, cron jobs or packages. The dashboard listens
+only on 127.0.0.1, and only while you run it.
 
 ## Files
 
