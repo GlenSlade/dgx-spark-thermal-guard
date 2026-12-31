@@ -2,39 +2,124 @@
 
 **ManageGPU**: a small localhost dashboard and a set of systemd helpers for
 keeping an NVIDIA DGX Spark (GB10) out of thermal trouble under sustained load.
-No dependencies beyond the Python 3 standard library.
+Python 3 standard library only.
 
-It gives you:
+> **Provided as is, with no warranty of any kind.** It runs commands as root,
+> changes clock speeds and can block reboots. Read what it does before you
+> install it, and use it at your own risk. It is not affiliated with, reviewed
+> or endorsed by NVIDIA. "DGX" and "DGX Spark" are NVIDIA trademarks, used here
+> only to say what hardware this is for. The default settings worked on my
+> unit; they are a starting point, not a recommendation for yours.
 
-- a **GPU clock cap** (`nvidia-smi -lgc`) you can apply, remove and keep across
-  reboots;
-- a **CPU clock cap** for every core, since CPU load heats the same chip;
-- a **thermal guard** that caps both the GPU and the CPU automatically the
-  moment the SoC reaches 90 °C, so you can run uncapped the rest of the time;
-- a **reboot/update block** so an OS update can't restart the box mid-job;
-- a **crash-surviving thermal logger** (a service you start and stop from the
-  dashboard), so after an unexplained power-off you can see whether it was heat;
-- an **unattended-run preset** that blocks reboots and makes sure the guard and
-  logger are on, then undoes exactly that;
-- **field-diagnostic support** for NVIDIA's `partnerdiag`: a preflight checker,
-  a runbook, and a dashboard tab that prepares for a run and reviews its
-  results.
+## Why I built this
 
-> Not affiliated with or endorsed by NVIDIA. "DGX" and "DGX Spark" are NVIDIA
-> trademarks, used here only to say what hardware this is for. The defaults
-> (1800 MHz cap, 90 °C trip) worked on one unit; tune them for yours.
+My DGX Spark kept cutting out under sustained load: a hard power-off, with
+nothing in the journal to say why. Once I started logging temperatures, I could
+see heavy loads pushing the hottest thermal zone into the mid-90s °C. The main
+cause turned out to be a blocked intake vent. After I cleaned it, NVIDIA's field
+diagnostic passed all its tests, and an hour of sustained load at stock clocks
+ran without trouble.
 
-### Why this exists
+Even with clean vents, though, some workloads run very hot. A large MoE model
+at stock clocks took the hottest zone to 97 °C within about 30 seconds of
+starting work. These tools are what I built along the way, and still use, to
+keep loads like that clear of that band, and to have a record if the box ever
+shuts down again. [`docs/lessons.md`](docs/lessons.md) is the short version of
+what I learned.
 
-The GB10 this was built on had repeated hard power-offs under sustained load:
-the box simply cut out, with nothing in the journal. Once it was being logged,
-heavy load (a large MoE model at stock clocks) took the hottest thermal zone to
-95–97 °C within about 30 seconds. These tools came out of finding and fixing
-that: a blocked intake vent was the main cause, and a clock cap plus an
-automatic guard keep the worst workloads well clear of that band.
+### Keep the vents clear
 
-Read [`docs/lessons.md`](docs/lessons.md) first: it's the short version of what
-running one of these hard taught us.
+Before anything else, **check the air vents regularly and keep them free of
+dust**, not just when something goes wrong. With the box powered off, go over
+the vents with a vacuum cleaner. A partly blocked vent was the main cause of my
+power-offs, and no software setting makes up for one.
+
+### How I use it
+
+I keep the dashboard open in a browser tab whenever the box is working hard.
+From there I can rein in a runaway temperature in a click or two: cap the GPU
+or the CPU, or, as a last resort, power off cleanly. The logger is always
+recording, so if the box does shut down, I have the last seconds of
+temperatures, power and clocks to work out why.
+
+### The field diagnostic
+
+NVIDIA's field diagnostic, `partnerdiag`, is the test to run if you suspect the
+hardware. I've run it several times, and it's fiddly to get right. It has to run
+from the text console with the GPU driver free. It deliberately hard-powers-off
+the box. Several of my early attempts aborted before a single test ran. So a
+readiness checker, a runbook and a dashboard tab are included to help, **if you
+know what you're doing**. Nothing here starts the test for you; see
+[Field diagnostic](#field-diagnostic-partnerdiag) below.
+
+## How to use it
+
+Everything here is on the dashboard (`http://127.0.0.1:8765` after the
+[quick start](#quick-start)), one card per piece. Values marked *default* can be
+changed, and each section says how. The details of each piece are further down,
+under [How each piece works](#how-each-piece-works).
+
+### Thermal guard: the safety net
+
+The guard runs all the time as a system service, from boot. It watches the
+hottest thermal zone twice a second. When the zone reaches the trip temperature
+(*default 90 °C*), it caps both the GPU clock (*default 1800 MHz*) and every
+CPU core (*default 2000 MHz*). The GPU and the CPU heat the same chip, so
+capping only one isn't safe. If the box is still over the trip a minute later,
+or climbs 5 °C past it, the guard lowers both caps once, to 1200 MHz, and
+raises a "still hot" alert.
+
+It never removes a cap itself, and it never powers the box off. What happens
+next is your call.
+
+- **Change** the trip temperature (50–95 °C) and the two cap speeds on the
+  guard card, then press **Apply**. They take effect within a second.
+- **Fixed in `thermal_guard.py`:** the 1200 MHz step-down, the one-minute and
+  +5 °C "still hot" rules, and capping when the temperature reading is lost
+  for 5 s.
+- **After a trip,** remove or change either cap on its card, or with the
+  alert's **Remove GPU cap** / **Remove CPU cap** buttons.
+
+### GPU and CPU clock caps: avoid the trip in the first place
+
+The two cap cards let you set the caps yourself, before a heavy job, so the
+guard never needs to step in. Before you set anything, they offer 2200 MHz for
+the GPU and 2400 MHz for the CPU (*defaults*). Type any value in range: GPU
+400–3003 MHz, CPU 1000–3900 MHz. A cap stays in force across reboots until you
+remove it. With a large MoE model at stock clocks, a GPU cap is what kept my box
+out of the 90s.
+
+### Thermal logger: data for analysis
+
+The logger writes one line a second, with GPU temperature, power, clock and
+load, and every thermal zone. It syncs to disk every 5 s, so the record
+survives a sudden power cut. A fresh install starts it and sets it to start at
+boot (*default*; untick **Start at boot** to change). The logs go to `./logs`
+(*default*; change the folder under **Setup & health**). After an unexplained
+power-off, the last lines of the newest log show whether temperatures were
+climbing.
+
+### Reboot / update block: no surprise restarts
+
+**Block reboots** stops OS updates from restarting the box, so a long training
+run isn't interrupted. While it's on, the box won't reboot at all, not even
+from the desktop. Use `sudo poweroff` and power it back on by hand. The
+dashboard shows an alert while reboots are blocked.
+
+### Unattended run: one click before you walk away
+
+**Start unattended run** does the setup for a long job in one go. It blocks
+reboots, makes sure the guard and the logger are running, and sets both to start
+at boot. **End unattended run** undoes exactly what it changed, and leaves on
+anything that was already on. It doesn't set the caps itself. For a heavy
+model, set them on the cap cards before you go.
+
+### Emergency clean power off
+
+The red button in the header is a last resort, for when the box is overheating
+and you can't stop the load any other way. Nothing presses it for you: you type
+`POWER OFF` to confirm. It then shuts down cleanly but without waiting for
+running apps, and the box stays off until you press its power button.
 
 ## Requirements
 
@@ -61,7 +146,7 @@ sudo chmod 0440 /etc/sudoers.d/managegpu.new
 sudo visudo -cf /etc/sudoers.d/managegpu.new && sudo mv /etc/sudoers.d/managegpu.new /etc/sudoers.d/managegpu
 
 # 2. install the services: boot (keeps the cap setting across reboots),
-#    thermal guard (armed at 90 °C -> GPU 1800 / CPU 2000 MHz) and logger
+#    thermal guard (armed; defaults 90 °C -> GPU 1800 / CPU 2000 MHz) and logger
 #    (running, on at boot)
 sudo ./install.sh
 
@@ -162,7 +247,7 @@ python3 manage_gpu.py logger start [full|no-gpu]   # logger stop, logger boot on
 python3 manage_gpu.py unattended start             # ... unattended end
 ```
 
-## The pieces
+## How each piece works
 
 ### GPU clock cap
 
