@@ -96,7 +96,8 @@ class Fans(unittest.TestCase):
 
     def test_stopped_fan_still_shows_zero(self):
         self.fan("hwmon0", "A", "0\n")
-        self.assertEqual(mg.fan_speeds(self.root), [0])
+        with mock.patch.object(mg, "FAN_ZERO_PAUSE_S", 0):
+            self.assertEqual(mg.fan_speeds(self.root), [0])
 
     def test_single_zero_is_read_again(self):
         # several readers at once: the firmware can answer 0 for a spinning fan
@@ -105,6 +106,16 @@ class Fans(unittest.TestCase):
         answers = iter(["0\n", "2540\n"])
         with mock.patch.object(Path, "read_text", lambda self, *a, **k:
                                next(answers) if self.name == "fan1_input" else real(self, *a, **k)):
+            self.assertEqual(mg.fan_speeds(self.root), [2540])
+
+    def test_two_zeros_in_a_row_are_read_again(self):
+        # seen 2027-01-01: the dashboard charted a 0 the logger never saw
+        self.fan("hwmon0", "A", "0\n")
+        real = Path.read_text
+        answers = iter(["0\n", "0\n", "2540\n"])
+        with mock.patch.object(Path, "read_text", lambda self, *a, **k:
+                               next(answers) if self.name == "fan1_input" else real(self, *a, **k)), \
+                mock.patch.object(mg, "FAN_ZERO_PAUSE_S", 0):
             self.assertEqual(mg.fan_speeds(self.root), [2540])
 
     def test_no_fans(self):

@@ -90,7 +90,9 @@ WEAK_TRIP_C, WEAK_CAP_MHZ = 92.0, 2400  # above 92 °C leaves little margin; ~24
 
 THERMAL_ROOT = Path("/sys/class/thermal")
 HWMON_ROOT = Path("/sys/class/hwmon")
-FAN_MAX_RPM = 30000  # anything above is a bad read
+FAN_MAX_RPM = 30000
+FAN_ZERO_RETRIES = 3     # re-reads of a 0 before believing it
+FAN_ZERO_PAUSE_S = 0.1  # anything above is a bad read
 ZONE_MIN_C, ZONE_MAX_C = -20.0, 150.0  # anything outside this is a bad read, not a temperature
 
 LOGGER_MODES = ("full", "no-gpu")
@@ -288,9 +290,10 @@ def fan_speeds(root: Path = HWMON_ROOT) -> list[int | None]:
 
     Sorted by the fan's device path, not the hwmon number, which can change
     between boots. An unreadable or nonsensical fan gives None in its place.
-    A 0 is read again once: with several readers at once (logger, dashboard),
-    the firmware now and then answers 0 for a spinning fan. A fan that has
-    really stopped reads 0 twice, and shows 0.
+    A 0 is read again, up to FAN_ZERO_RETRIES times with a short pause: with
+    several readers at once (logger, dashboard), the firmware now and then
+    answers 0 for a spinning fan, sometimes twice back to back. A fan that has
+    really stopped reads 0 every time, and shows 0.
     An empty list means the kernel exposes no fans. Read-only: the firmware
     controls the fans, and nothing here writes to them.
     """
@@ -309,7 +312,10 @@ def fan_speeds(root: Path = HWMON_ROOT) -> list[int | None]:
             return None
     for _, _, f in sorted(found):
         v = read(f)
-        if v == 0:
+        for _ in range(FAN_ZERO_RETRIES):
+            if v != 0:
+                break
+            time.sleep(FAN_ZERO_PAUSE_S)
             v = read(f)
         out.append(v if v is not None and 0 <= v <= FAN_MAX_RPM else None)
     return out
