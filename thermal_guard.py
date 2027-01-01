@@ -333,7 +333,7 @@ def main() -> int:
             clk = mg._query_gpu().get("clock_sm_mhz")
             if clk is not None and clk > a.mhz + 50:
                 gpu = True
-                why.append(f"state says GPU capped but SM clock is {clk} MHz")
+                why.append(f"state says GPU capped but GPU clock speed is {clk} MHz")
         cpu = needs_cpu_cap(cst, a.cpu_mhz) and not unsaved_cpu
         if cpu:
             why.append("CPU uncapped" if not cst["cap_enabled"]

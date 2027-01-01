@@ -179,7 +179,7 @@
         <div class="v" id="v-zone">—</div><div class="s" id="s-zone"></div></div>
       <div class="tile"><div class="l">GPU temperature</div><div class="v" id="v-gtemp">—</div>
         <div class="s">reads below the zone (~15 °C on one unit)</div></div>
-      <div class="tile"><div class="l">SM clock</div><div class="v" id="v-clock">—</div>
+      <div class="tile"><div class="l">GPU clock speed</div><div class="v" id="v-clock">—</div>
         <div class="s" id="s-clock"></div></div>
       <div class="tile"><div class="l">GPU power</div><div class="v" id="v-power">—</div></div>
       <div class="tile"><div class="l">GPU utilisation</div><div class="v" id="v-util">—</div></div>
@@ -221,7 +221,7 @@
         <p>Applied with <code>nvidia-smi -lgc 0,&lt;MHz&gt;</code>. A reboot wipes it;
           <code>managegpu-boot.service</code> puts it back from <code>state.json</code>. The driver
           can't report the cap (it always shows the 3003 MHz ceiling), so <code>state.json</code> is
-          what this panel trusts. If the SM clock runs above the cap, an alert appears.</p>
+          what this panel trusts. If the GPU clock speed runs above the cap, an alert appears.</p>
       </details>
     </section>
 
@@ -773,7 +773,7 @@ function hover(ev) {
   tip.append(el("div", null, new Date(best[0] * 1000).toLocaleTimeString()),
              el("div", null, "hottest zone " + fmt(best[1], 0, " °C")),
              el("div", null, "GPU power " + fmt(best[2], 1, " W")),
-             el("div", null, "SM clock " + fmt(best[3], 0, " MHz")));
+             el("div", null, "GPU clock speed " + fmt(best[3], 0, " MHz")));
   if ((best[4] || []).length) tip.append(el("div", null, "fans " + fansText(best[4]) + " rpm"));
   tip.style.display = "block";
   const wrap = $("charts").getBoundingClientRect();

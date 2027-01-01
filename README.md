@@ -215,9 +215,9 @@ It's a status panel on top and a control panel below.
     a reboot whose boot service failed, or a limit changed by hand);
   - a setup check fails.
 - **Live readings** and **30-minute charts** of the hottest zone (with the trip
-  line), GPU power and fan speed. An SM clock of ~200 MHz just means the GPU is
-  idle. Fan speeds appear where the kernel reports them. They are read-only:
-  the firmware sets them.
+  line), GPU power and fan speed. A GPU clock speed of ~200 MHz just means the
+  GPU is idle. Fan speeds appear where the kernel reports them. They are
+  read-only: the firmware sets them.
 - **One card per component:** GPU clock cap, CPU clock cap, thermal guard, thermal logger,
   reboot/update block, unattended run. Each shows its state, its controls and a
   line on what it does. A control that can't work is greyed out, with the reason
@@ -336,7 +336,7 @@ afterwards.
   would just cycle hot → capped → hot under a steady load. If you remove one
   while the chip is still over the trip, the guard puts it back.
 - While hot and "capped", it checks at most every 10 s that the caps are really
-  in force (the GPU's SM clock, the CPU cores' limits) and re-applies them if
+  in force (the GPU's clock speed, the CPU cores' limits) and re-applies them if
   not. That catches a cap removed by hand, such as `nvidia-smi -rgc`.
 - While cool it reads only sysfs and never opens the GPU driver.
 - Trips go to `journalctl -u managegpu-guard`, to `guard.json` (shown on the
