@@ -57,6 +57,47 @@ class Zones(unittest.TestCase):
         self.assertIsNone(mg._hottest_zone_c(self.root / "missing"))
 
 
+
+class Fans(unittest.TestCase):
+    """fan_speeds(): read-only, stable order, bad reads as None."""
+
+    def setUp(self):
+        self.td = tempfile.TemporaryDirectory()
+        self.root = Path(self.td.name)
+
+    def tearDown(self):
+        self.td.cleanup()
+
+    def fan(self, hwmon: str, device: str, value: str | None, name: str = "fan1_input"):
+        h = self.root / hwmon
+        h.mkdir(exist_ok=True)
+        dev = self.root / "devices" / device
+        dev.mkdir(parents=True, exist_ok=True)
+        if not (h / "device").exists():
+            (h / "device").symlink_to(dev)
+        if value is None:
+            (h / name).mkdir()  # reading a directory raises OSError
+        else:
+            (h / name).write_text(value)
+
+    def test_ordered_by_device_not_hwmon_number(self):
+        # hwmon numbers can swap between boots; the device path doesn't
+        self.fan("hwmon0", "FAN1", "1860\n")
+        self.fan("hwmon1", "FAN0", "1938\n")
+        (self.root / "hwmon2").mkdir()  # a sensor with no fan
+        self.assertEqual(mg.fan_speeds(self.root), [1938, 1860])
+
+    def test_bad_reads_are_none_in_place(self):
+        self.fan("hwmon0", "A", "garbage")
+        self.fan("hwmon1", "B", None)
+        self.fan("hwmon2", "C", "99999")
+        self.fan("hwmon3", "D", "4200")
+        self.assertEqual(mg.fan_speeds(self.root), [None, None, None, 4200])
+
+    def test_no_fans(self):
+        self.assertEqual(mg.fan_speeds(self.root), [])
+        self.assertEqual(mg.fan_speeds(self.root / "missing"), [])
+
 class State(unittest.TestCase):
     def setUp(self):
         self.td = tempfile.TemporaryDirectory()

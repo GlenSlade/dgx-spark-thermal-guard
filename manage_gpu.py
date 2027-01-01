@@ -89,6 +89,8 @@ GUARD_TEMP_MIN, GUARD_TEMP_MAX = 50.0, 95.0  # °C; 95-97 is the danger band on 
 WEAK_TRIP_C, WEAK_CAP_MHZ = 92.0, 2400  # above 92 °C leaves little margin; ~2460 is what it sustains anyway
 
 THERMAL_ROOT = Path("/sys/class/thermal")
+HWMON_ROOT = Path("/sys/class/hwmon")
+FAN_MAX_RPM = 30000  # anything above is a bad read
 ZONE_MIN_C, ZONE_MAX_C = -20.0, 150.0  # anything outside this is a bad read, not a temperature
 
 LOGGER_MODES = ("full", "no-gpu")
@@ -278,6 +280,31 @@ def zone_readings(root: Path = THERMAL_ROOT) -> list[float]:
             continue
         if ZONE_MIN_C <= c <= ZONE_MAX_C:
             out.append(c)
+    return out
+
+
+def fan_speeds(root: Path = HWMON_ROOT) -> list[int | None]:
+    """Fan speeds in RPM from every hwmon fan*_input, in a stable order.
+
+    Sorted by the fan's device path, not the hwmon number, which can change
+    between boots. An unreadable or nonsensical fan gives None in its place.
+    An empty list means the kernel exposes no fans. Read-only: the firmware
+    controls the fans, and nothing here writes to them.
+    """
+    found = []
+    for f in root.glob("hwmon*/fan*_input"):
+        try:
+            dev = str((f.parent / "device").resolve())
+        except OSError:
+            dev = str(f.parent)
+        found.append((dev, f.name, f))
+    out: list[int | None] = []
+    for _, _, f in sorted(found):
+        try:
+            v = int(f.read_text().strip())
+        except (OSError, ValueError):
+            v = None
+        out.append(v if v is not None and 0 <= v <= FAN_MAX_RPM else None)
     return out
 
 
@@ -1057,7 +1084,7 @@ def read_status() -> dict:
         "gpu_name": gpu_name(),
         "badge": badge,
         "alerts": alerts,
-        "metrics": {"hottest_zone_c": zone, **gpu, "idle": bool(clk is not None and clk < IDLE_MHZ),
+        "metrics": {"hottest_zone_c": zone, **gpu, "fans_rpm": fan_speeds(), "idle": bool(clk is not None and clk < IDLE_MHZ),
                     "warm_c": WARM_C, "trip_c": trip_c},
         "cap": {"enabled": state["cap_enabled"], "mhz": state["clock_cap_mhz"]},
         "cpu": cpu,

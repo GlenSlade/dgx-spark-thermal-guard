@@ -131,6 +131,12 @@ class Zones(unittest.TestCase):
     def test_gpu_field_with_na_power(self):
         self.assertEqual(fd._zones("t 58,[N/A],2496,96 62,50,", None), [62, 50])
 
+    def test_trailing_fan_field_ignored(self):
+        # the logger appends fan=<rpm>,<rpm>; it must never be read as zones
+        self.assertEqual(fd._zones("t 44,11.7,2418,1 47,44,45, fan=1941,1871", "full"), [47, 44, 45])
+        self.assertEqual(fd._zones("t NA 47,44, fan=1941,1871", "full"), [47, 44])
+        self.assertEqual(fd._zones("t 47,44,45, 41,44, fan=1942,1863", "no-gpu"), [47, 44, 45])
+
     def test_out_of_range_values_dropped(self):
         self.assertEqual(fd._zones("t 70,200,-40,71,72 45,", "no-gpu"), [70, 71, 72])
 

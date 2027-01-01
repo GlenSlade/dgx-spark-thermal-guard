@@ -68,7 +68,7 @@ MAX_BODY = 64 * 1024
 ACTION_LOCK = threading.Lock()  # two tabs mustn't interleave records like diag-prep.json
 
 SAMPLE_S = 2.0
-HISTORY = deque(maxlen=int(30 * 60 / SAMPLE_S))  # [epoch_s, zone_c, power_w, clock_mhz]
+HISTORY = deque(maxlen=int(30 * 60 / SAMPLE_S))  # [epoch_s, zone_c, power_w, clock_mhz, [fan_rpm...]]
 
 
 def _sampler() -> None:
@@ -76,7 +76,7 @@ def _sampler() -> None:
         try:
             g = mg._query_gpu()
             HISTORY.append([round(time.time(), 1), mg._hottest_zone_c(),
-                            g.get("power_w"), g.get("clock_sm_mhz")])
+                            g.get("power_w"), g.get("clock_sm_mhz"), mg.fan_speeds()])
         except Exception:  # never let the sampler die
             pass
         time.sleep(SAMPLE_S)

@@ -11,6 +11,11 @@
 # Default output: $MANAGEGPU_LOG_DIR/thermal-<timestamp>.log
 # (MANAGEGPU_LOG_DIR defaults to <repo>/logs).
 #
+# Fan speeds, where the kernel exposes them (hwmon fan*_input; on a DGX Spark
+# the two ACPI fans), go in a last field tagged fan=<rpm>,<rpm>. They are read
+# from sysfs only, in both modes. The firmware runs the fans; this only
+# watches them, and never writes anything.
+#
 # A bad read never stops it: an unreadable zone is logged as NA. In full mode
 # nvidia-smi runs in a separate background poller, one call at a time, so a
 # hung driver can't hold up the zone readings: the line is written on time
@@ -63,6 +68,21 @@ for z in /sys/class/thermal/thermal_zone*/type; do
   zone_types="${zone_types}$(cat "$z" 2>/dev/null),"
 done
 
+# Fan inputs, found once, in a stable order: by the fan's device path rather
+# than the hwmon number, which can change between boots.
+fan_files=""
+fan_names=""
+while read -r dev f; do
+  [ -n "$f" ] || continue
+  fan_files="${fan_files} $f"
+  fan_names="${fan_names}$(basename "$dev"),"
+done < <(
+  for f in /sys/class/hwmon/hwmon*/fan*_input; do
+    [ -r "$f" ] || continue
+    printf '%s %s\n' "$(readlink -f "$(dirname "$f")/device" 2>/dev/null || dirname "$f")" "$f"
+  done | sort
+)
+
 {
   echo "# $(hostname) thermal log, 1 Hz, started $(date -Is)"
   if [ "$use_gpu" -eq 1 ]; then
@@ -73,6 +93,9 @@ done
     echo "# columns: iso_time thermal_zones_C... nvme_C..."
   fi
   echo "# thermal_zone types: ${zone_types:-none}"
+  if [ -n "$fan_files" ]; then
+    echo "# fans: ${fan_names} (rpm), last field fan=..."
+  fi
 } >> "$OUT"
 
 # millideg <file>: whole °C, or NA if the read fails or isn't a number.
@@ -100,6 +123,18 @@ if [ "$use_gpu" -eq 1 ]; then
   trap 'exit 0' TERM INT
 fi
 
+# " fan=<rpm>,<rpm>" (NA for an unreadable fan), or nothing if there are no fans.
+fans_now() {
+  [ -n "$fan_files" ] || return 0
+  local f v out=""
+  for f in $fan_files; do
+    v=$(cat "$f" 2>/dev/null) || v=""
+    [[ "$v" =~ ^[0-9]+$ ]] || v=NA
+    out="${out:+$out,}$v"
+  done
+  printf ' fan=%s' "$out"
+}
+
 # The last GPU reading if it is at most 5 s old, else NA.
 gpu_now() {
   local t g
@@ -118,7 +153,7 @@ while true; do
   done
 
   if [ "$use_gpu" -eq 1 ]; then
-    echo "$ts $(gpu_now) ${zones:-NA}" >> "$OUT"
+    echo "$ts $(gpu_now) ${zones:-NA}$(fans_now)" >> "$OUT"
   else
     # nvme sits on the same board and tracks the enclosure, so it is a useful
     # second opinion when the GPU's own sensors are unavailable.
@@ -128,7 +163,7 @@ while true; do
       [ "$(cat "$(dirname "$t")/name" 2>/dev/null)" = "nvme" ] || continue
       nvme="${nvme}$(millideg "$t"),"
     done
-    echo "$ts ${zones:-NA} ${nvme:-NA}" >> "$OUT"
+    echo "$ts ${zones:-NA} ${nvme:-NA}$(fans_now)" >> "$OUT"
   fi
 
   # Push to disk regularly; the whole point is surviving an abrupt power loss.

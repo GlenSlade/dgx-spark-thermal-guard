@@ -97,12 +97,16 @@ out of the 90s.
 ### Thermal logger: data for analysis
 
 The logger writes one line a second, with GPU temperature, power, clock and
-load, and every thermal zone. It syncs to disk every 5 s, so the record
+load, every thermal zone, and the fan speeds. It syncs to disk every 5 s, so the record
 survives a sudden power cut. A fresh install starts it and sets it to start at
 boot (*default*; untick **Start at boot** to change). The logs go to `./logs`
 (*default*; change the folder under **Setup & health**). After an unexplained
 power-off, the last lines of the newest log show whether temperatures were
 climbing.
+
+The fan speeds show how hard the cooling is already working. The firmware
+controls the fans; nothing here changes them. NVIDIA offers no documented way
+to do that.
 
 ### Reboot / update block: no surprise restarts
 
@@ -210,8 +214,10 @@ It's a status panel on top and a control panel below.
     CPU cores' limits don't match the CPU cap in `cpu-state.json` (say, after
     a reboot whose boot service failed, or a limit changed by hand);
   - a setup check fails.
-- **Live readings** and a **30-minute chart** of the hottest zone (with the trip
-  line) and GPU power. An SM clock of ~200 MHz just means the GPU is idle.
+- **Live readings** and **30-minute charts** of the hottest zone (with the trip
+  line), GPU power and fan speed. An SM clock of ~200 MHz just means the GPU is
+  idle. Fan speeds appear where the kernel reports them. They are read-only:
+  the firmware sets them.
 - **One card per component:** GPU clock cap, CPU clock cap, thermal guard, thermal logger,
   reboot/update block, unattended run. Each shows its state, its controls and a
   line on what it does. A control that can't work is greyed out, with the reason
@@ -221,7 +227,8 @@ It's a status panel on top and a control panel below.
     box behaves (capped, reboots blocked, unattended run active); green =
     protection running (guard armed, logger running); red = a problem.
   - **Buttons:** blue marks the action that turns protection on (Turn guard
-    on, Start, Block reboots, Start unattended run). **Apply** buttons stay
+    on, Start, Block reboots, Start unattended run), and the readiness check
+    on the Field diagnostic tab. **Apply** buttons stay
     greyed out until you change a value, so the inputs always show what's in
     force.
 - **Setup & health** opens on its own when something is wrong. It checks:
@@ -365,7 +372,8 @@ on their own. The dashboard shows an alert while reboots are blocked.
 ### Thermal logger
 
 `scripts/thermal-logger.sh` appends one line per second (GPU temp, power, clock
-and utilisation, plus every thermal zone) and syncs to disk every 5 s, so the
+and utilisation, every thermal zone, and the fan speeds in a last field tagged
+`fan=<rpm>,<rpm>`) and syncs to disk every 5 s, so the
 record survives a sudden power cut. It runs as `managegpu-logger.service`, as
 you rather than root. **Start**, **Stop** and a **Start at boot** checkbox are
 on the dashboard's Logger card. A fresh install starts it and turns **Start at

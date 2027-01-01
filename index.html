@@ -35,11 +35,12 @@
   .alerts .warn { background:color-mix(in srgb,var(--warn) 15%,transparent); border:1px solid var(--warn); }
   .alerts .bad  { background:color-mix(in srgb,var(--bad) 15%,transparent); border:1px solid var(--bad); }
   code { background:rgba(127,127,127,.2); padding:1px 5px; border-radius:5px; font-size:.92em; }
-  .tiles { display:grid; grid-template-columns:2fr repeat(4,1fr); gap:10px; }
+  .tiles { display:grid; grid-template-columns:2fr repeat(5,1fr); gap:10px; }
   @media (max-width:700px) { .tiles { grid-template-columns:repeat(2,1fr); } }
   .tile { background:var(--bg); border:1px solid var(--edge); border-radius:9px; padding:10px 12px; }
   .tile .v { font-size:24px; font-weight:600; font-variant-numeric:tabular-nums; }
   .tile.big .v { font-size:34px; }
+  .tile .v.pair { font-size:18px; line-height:1.6; }
   .tile .l, .tile .s { font-size:12px; color:var(--muted); }
   .tile.hot  { border-color:var(--bad); }
   .tile.warm { border-color:var(--warn); }
@@ -49,6 +50,7 @@
   svg.chart .grid { stroke:var(--grid); stroke-width:1; }
   svg.chart .axis { fill:var(--muted); font-size:11px; }
   svg.chart .line { fill:none; stroke:var(--accent); stroke-width:2; stroke-linejoin:round; }
+  svg.chart .line.alt { stroke-dasharray:6 4; }
   svg.chart .trip { stroke:var(--bad); stroke-width:1.5; stroke-dasharray:5 4; }
   svg.chart .tripl { fill:var(--muted); font-size:11px; }
   svg.chart .xh { stroke:var(--muted); stroke-width:1; }
@@ -181,6 +183,8 @@
         <div class="s" id="s-clock"></div></div>
       <div class="tile"><div class="l">GPU power</div><div class="v" id="v-power">—</div></div>
       <div class="tile"><div class="l">GPU utilisation</div><div class="v" id="v-util">—</div></div>
+      <div class="tile"><div class="l">Fans</div><div class="v pair" id="v-fans">—</div>
+        <div class="s" id="s-fans"></div></div>
     </div>
     <div class="charts" id="charts">
       <div class="chart-t">Hottest zone, °C · last 30 min</div>
@@ -189,6 +193,11 @@
       <div class="chart-t">GPU power, W · last 30 min</div>
       <svg class="chart" id="ch-power" viewBox="0 0 800 120" preserveAspectRatio="none"
            role="img" aria-label="GPU power over the last 30 minutes"></svg>
+      <div id="fan-chart" hidden>
+        <div class="chart-t">Fan speed, rpm · solid first fan, dashed second · last 30 min</div>
+        <svg class="chart" id="ch-fan" viewBox="0 0 800 120" preserveAspectRatio="none"
+             role="img" aria-label="Fan speeds over the last 30 minutes"></svg>
+      </div>
       <div class="tip" id="tip"></div>
     </div>
   </section>
@@ -446,6 +455,7 @@ const el = (tag, cls, text) => {
   return e;
 };
 const fmt = (v, d = 0, unit = "") => v == null ? "—" : Number(v).toFixed(d) + unit;
+const fansText = fans => fans.map(v => v == null ? "—" : Number(v).toLocaleString()).join(" / ");
 const when = t => t ? String(t).replace("T", " ").slice(0, 19) : "—";
 let S = null;             // last status from the server
 let busy = false;
@@ -566,6 +576,10 @@ function render(s) {
   $("s-clock").textContent = (m.idle ? "idle · " : "") + (s.cap.enabled ? `capped at ${s.cap.mhz}` : "uncapped (max 3003)");
   $("v-power").textContent = fmt(m.power_w, 1, " W");
   $("v-util").textContent = fmt(m.util_pct, 0, " %");
+  const fans = m.fans_rpm || [];
+  $("v-fans").textContent = fans.length ? fansText(fans) : "—";
+  $("s-fans").textContent = fans.length ? "rpm · set by the firmware; watched, never changed"
+                                        : "no fan readings from the kernel";
 
   // CPU clock cap
   const cpu = s.cpu || { clusters: [] };
@@ -684,13 +698,15 @@ function render(s) {
 // ---- 30-minute history charts ----------------------------------------------
 // Two single-series charts on one time axis (temperature and power have
 // different scales, so they never share a y-axis).
-let H = [];  // [epoch_s, zone_c, power_w, clock_mhz]
+let H = [];  // [epoch_s, zone_c, power_w, clock_mhz, [fan_rpm...]]
 const W = 800, CH = 120, PADL = 34, PADB = 16, PADT = 6, SPAN = 1800;
 const NS = "http://www.w3.org/2000/svg";
 const sv = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const k in attrs) e.setAttribute(k, attrs[k]); return e; };
 const xOf = (t, now) => PADL + (t - (now - SPAN)) / SPAN * (W - PADL);
 
-function drawChart(svg, idx, lo, hi, step, trip) {
+// series: an index into each history point, or a list of accessor functions
+// (one line each; lines after the first are dashed).
+function drawChart(svg, series, lo, hi, step, trip) {
   svg.innerHTML = "";
   const now = Date.now() / 1000;
   const y = v => PADT + (1 - (v - lo) / (hi - lo)) * (CH - PADT - PADB);
@@ -708,14 +724,17 @@ function drawChart(svg, idx, lo, hi, step, trip) {
     const t = sv("text", { class: "tripl", x: W - 4, y: y(trip) - 4, "text-anchor": "end" });
     t.textContent = `guard trips at ${trip} °C`; svg.append(t);
   }
-  let d = "", pen = false;
-  for (const p of H) {
-    const v = p[idx];
-    if (p[0] < now - SPAN || v == null) { pen = false; continue; }
-    d += (pen ? "L" : "M") + xOf(p[0], now).toFixed(1) + "," + y(Math.max(lo, Math.min(hi, v))).toFixed(1);
-    pen = true;
-  }
-  svg.append(sv("path", { class: "line", d, "vector-effect": "non-scaling-stroke" }));
+  const getters = typeof series === "number" ? [p => p[series]] : series;
+  getters.forEach((get, i) => {
+    let d = "", pen = false;
+    for (const p of H) {
+      const v = get(p);
+      if (p[0] < now - SPAN || v == null) { pen = false; continue; }
+      d += (pen ? "L" : "M") + xOf(p[0], now).toFixed(1) + "," + y(Math.max(lo, Math.min(hi, v))).toFixed(1);
+      pen = true;
+    }
+    svg.append(sv("path", { class: i ? "line alt" : "line", d, "vector-effect": "non-scaling-stroke" }));
+  });
   svg.append(sv("line", { class: "xh", x1: 0, x2: 0, y1: PADT, y2: CH - PADB, visibility: "hidden",
                           "vector-effect": "non-scaling-stroke" }));
 }
@@ -728,6 +747,16 @@ function drawCharts() {
   const zhi = Math.ceil(Math.max((trip ?? 90) + 5, ...zs.map(v => v + 2)) / 10) * 10;
   drawChart($("ch-zone"), 1, zlo, zhi, 10, trip);
   drawChart($("ch-power"), 2, 0, Math.ceil(Math.max(100, ...ps.map(v => v + 5)) / 25) * 25, 25, null);
+  // Fans: one line per fan, shown only if the kernel reports any.
+  const nf = Math.max((S.metrics.fans_rpm || []).length, ...H.map(p => (p[4] || []).length));
+  $("fan-chart").hidden = nf === 0;
+  if (nf) {
+    const fs = H.flatMap(p => p[4] || []).filter(v => v != null);
+    const top = Math.max(3000, ...fs.map(v => v + 500));
+    const fstep = top <= 4000 ? 1000 : top <= 8000 ? 2000 : 4000;
+    drawChart($("ch-fan"), Array.from({ length: nf }, (_, i) => p => (p[4] || [])[i]),
+              0, Math.ceil(top / fstep) * fstep, fstep, null);
+  }
 }
 
 function hover(ev) {
@@ -746,6 +775,7 @@ function hover(ev) {
              el("div", null, "hottest zone " + fmt(best[1], 0, " °C")),
              el("div", null, "GPU power " + fmt(best[2], 1, " W")),
              el("div", null, "SM clock " + fmt(best[3], 0, " MHz")));
+  if ((best[4] || []).length) tip.append(el("div", null, "fans " + fansText(best[4]) + " rpm"));
   tip.style.display = "block";
   const wrap = $("charts").getBoundingClientRect();
   tip.style.left = Math.min(ev.clientX - wrap.left + 14, wrap.width - tip.offsetWidth - 4) + "px";
@@ -755,7 +785,7 @@ function leave() {
   $("tip").style.display = "none";
   document.querySelectorAll("svg.chart .xh").forEach(x => x.setAttribute("visibility", "hidden"));
 }
-for (const id of ["ch-zone", "ch-power"]) {
+for (const id of ["ch-zone", "ch-power", "ch-fan"]) {
   $(id).addEventListener("mousemove", hover); $(id).addEventListener("mouseleave", leave);
 }
 
