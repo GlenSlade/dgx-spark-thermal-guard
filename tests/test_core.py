@@ -94,6 +94,19 @@ class Fans(unittest.TestCase):
         self.fan("hwmon3", "D", "4200")
         self.assertEqual(mg.fan_speeds(self.root), [None, None, None, 4200])
 
+    def test_stopped_fan_still_shows_zero(self):
+        self.fan("hwmon0", "A", "0\n")
+        self.assertEqual(mg.fan_speeds(self.root), [0])
+
+    def test_single_zero_is_read_again(self):
+        # several readers at once: the firmware can answer 0 for a spinning fan
+        self.fan("hwmon0", "A", "0\n")
+        real = Path.read_text
+        answers = iter(["0\n", "2540\n"])
+        with mock.patch.object(Path, "read_text", lambda self, *a, **k:
+                               next(answers) if self.name == "fan1_input" else real(self, *a, **k)):
+            self.assertEqual(mg.fan_speeds(self.root), [2540])
+
     def test_no_fans(self):
         self.assertEqual(mg.fan_speeds(self.root), [])
         self.assertEqual(mg.fan_speeds(self.root / "missing"), [])

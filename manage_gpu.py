@@ -288,6 +288,9 @@ def fan_speeds(root: Path = HWMON_ROOT) -> list[int | None]:
 
     Sorted by the fan's device path, not the hwmon number, which can change
     between boots. An unreadable or nonsensical fan gives None in its place.
+    A 0 is read again once: with several readers at once (logger, dashboard),
+    the firmware now and then answers 0 for a spinning fan. A fan that has
+    really stopped reads 0 twice, and shows 0.
     An empty list means the kernel exposes no fans. Read-only: the firmware
     controls the fans, and nothing here writes to them.
     """
@@ -299,11 +302,15 @@ def fan_speeds(root: Path = HWMON_ROOT) -> list[int | None]:
             dev = str(f.parent)
         found.append((dev, f.name, f))
     out: list[int | None] = []
-    for _, _, f in sorted(found):
+    def read(f: Path) -> int | None:
         try:
-            v = int(f.read_text().strip())
+            return int(f.read_text().strip())
         except (OSError, ValueError):
-            v = None
+            return None
+    for _, _, f in sorted(found):
+        v = read(f)
+        if v == 0:
+            v = read(f)
         out.append(v if v is not None and 0 <= v <= FAN_MAX_RPM else None)
     return out
 

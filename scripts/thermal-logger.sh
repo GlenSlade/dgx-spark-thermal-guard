@@ -129,6 +129,8 @@ fans_now() {
   local f v out=""
   for f in $fan_files; do
     v=$(cat "$f" 2>/dev/null) || v=""
+    # A 0 can be a collision with another reader; a stopped fan reads 0 twice.
+    [ "$v" = 0 ] && { v=$(cat "$f" 2>/dev/null) || v=""; }
     [[ "$v" =~ ^[0-9]+$ ]] || v=NA
     out="${out:+$out,}$v"
   done
