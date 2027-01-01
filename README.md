@@ -16,9 +16,9 @@ Python 3 standard library only.
 My DGX Spark kept cutting out under sustained load: a hard power-off, with
 nothing in the journal to say why. Once I started logging temperatures, I could
 see heavy loads pushing the hottest thermal zone into the mid-90s °C. The main
-cause turned out to be a blocked intake vent. After I cleaned it, NVIDIA's field
-diagnostic passed all its tests, and an hour of sustained load at stock clocks
-ran without trouble.
+cause initially was a partly blocked intake vent. After I cleaned it, NVIDIA's
+field diagnostic passed all its tests, and an hour of sustained load at stock
+clocks ran without trouble.
 
 Even with clean vents, though, some workloads run very hot. A large MoE model
 at stock clocks took the hottest zone to 97 °C within about 30 seconds of
