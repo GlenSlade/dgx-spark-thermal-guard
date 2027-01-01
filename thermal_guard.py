@@ -63,8 +63,8 @@ import manage_gpu as mg
 
 GUARD_FILE = mg.GUARD_FILE
 RECHECK_S = 10.0  # min seconds between real-clock checks while hot and "capped"
-CLOCK_LAG_S = 30.0  # after -lgc, nvidia-smi's clocks.sm kept showing the old clock
-                    # for ~17 s (power fell within 1 s): don't trust it before this
+CLOCK_LAG_S = mg.CLOCK_LAG_S  # after -lgc, nvidia-smi's clocks.sm kept showing the old clock
+                              # for ~17 s (power fell within 1 s): don't trust it before this
 REASSERT_S = 30.0  # how often the service re-checks that guard.json still describes it
 CONSECUTIVE = 2  # readings at/over the line, out of the last WINDOW, before a trip
 WINDOW = 3  # "2 of the last 3": a single stray reading can't trip it, a zone swinging

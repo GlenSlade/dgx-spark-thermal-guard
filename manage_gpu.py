@@ -995,6 +995,37 @@ def installed_inventory() -> list[dict]:
 # --------------------------------------------------------------------------- #
 # status                                                                       #
 # --------------------------------------------------------------------------- #
+# After `nvidia-smi -lgc`, the reported SM clock keeps showing the old clock for
+# a while (6-17 s seen) although power falls within a second: the cap is in
+# force, the reading lags. Neither the guard nor the dashboard trusts the clock
+# reading until this long after a cap is set (or after boot, when
+# managegpu-boot.service re-applies it).
+CLOCK_LAG_S = 30.0
+
+
+def _uptime_s() -> float | None:
+    try:
+        return float(Path("/proc/uptime").read_text().split()[0])
+    except (OSError, ValueError, IndexError):
+        return None
+
+
+def clock_over_cap_alert(state: dict, clk, now: datetime | None = None,
+                         uptime_s: float | None = None) -> dict | None:
+    """The "GPU running above the cap" alert, or None (also None while the reading may lag)."""
+    if not (state["cap_enabled"] and clk and clk > int(state["clock_cap_mhz"]) + 50):
+        return None
+    now = now or datetime.now()
+    try:
+        age = (now - datetime.fromisoformat(state["set_at"])).total_seconds() if state.get("set_at") else None
+    except ValueError:
+        age = None
+    if (age is not None and 0 <= age < CLOCK_LAG_S) or (uptime_s is not None and uptime_s < CLOCK_LAG_S + 90):
+        return None
+    return {"level": "bad", "text": f"state.json says capped at {state['clock_cap_mhz']} MHz, "
+            f"but the GPU is running at {clk} MHz. Apply the cap again."}
+
+
 def read_status() -> dict:
     state = load_state()
     gpu = _query_gpu()
@@ -1062,9 +1093,9 @@ def read_status() -> dict:
         alerts.append({"level": "bad", "text": "An unattended run is active but the thermal guard "
                        "isn't running: turn it on."})
     clk = gpu.get("clock_sm_mhz")
-    if state["cap_enabled"] and clk and clk > int(state["clock_cap_mhz"]) + 50:
-        alerts.append({"level": "bad", "text": f"state.json says capped at {state['clock_cap_mhz']} MHz, "
-                       f"but the GPU is running at {clk} MHz. Apply the cap again."})
+    over = clock_over_cap_alert(state, clk, uptime_s=_uptime_s())
+    if over:
+        alerts.append(over)
     if cpu["mismatch"]:
         alerts.append({"level": "bad" if cpu["enabled"] else "warn",
                        "text": ("The CPU cap isn't in force: " if cpu["enabled"]

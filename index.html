@@ -221,7 +221,7 @@
         <p>Applied with <code>nvidia-smi -lgc 0,&lt;MHz&gt;</code>. A reboot wipes it;
           <code>managegpu-boot.service</code> puts it back from <code>state.json</code>. The driver
           can't report the cap (it always shows the 3003 MHz ceiling), so <code>state.json</code> is
-          what this panel trusts. If the GPU clock speed runs above the cap, an alert appears.</p>
+          what this panel trusts. If the GPU clock speed runs above the cap, an alert appears (after a 30 s allowance, because the reported clock lags a new cap by several seconds).</p>
       </details>
     </section>
 

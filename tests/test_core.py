@@ -156,6 +156,41 @@ class State(unittest.TestCase):
             self.assertIn("not updated", r["detail"])
 
 
+class ClockOverCap(unittest.TestCase):
+    """The "running above the cap" alert waits out the reported clock's lag after a new cap."""
+
+    def state(self, set_at):
+        return {"cap_enabled": True, "clock_cap_mhz": 1800, "set_by": "guard", "set_at": set_at}
+
+    def test_no_alert_just_after_the_cap(self):
+        from datetime import datetime, timedelta
+        now = datetime(2027, 1, 1, 17, 7, 24)
+        just = (now - timedelta(seconds=8)).isoformat(timespec="seconds")
+        self.assertIsNone(mg.clock_over_cap_alert(self.state(just), 2457, now, uptime_s=9999))
+
+    def test_alert_once_the_lag_has_passed(self):
+        from datetime import datetime, timedelta
+        now = datetime(2027, 1, 1, 17, 8, 30)
+        old = (now - timedelta(seconds=60)).isoformat(timespec="seconds")
+        a = mg.clock_over_cap_alert(self.state(old), 2457, now, uptime_s=9999)
+        self.assertEqual(a["level"], "bad")
+        self.assertIn("2457 MHz", a["text"])
+
+    def test_no_alert_just_after_boot(self):
+        from datetime import datetime
+        self.assertIsNone(mg.clock_over_cap_alert(self.state("2026-12-31T09:00:00"), 2457,
+                                                  datetime(2027, 1, 1, 9, 0), uptime_s=40))
+
+    def test_within_cap_or_uncapped_never_alerts(self):
+        self.assertIsNone(mg.clock_over_cap_alert(self.state(None), 1794, uptime_s=9999))
+        self.assertIsNone(mg.clock_over_cap_alert({**self.state(None), "cap_enabled": False}, 2457,
+                                                  uptime_s=9999))
+
+    def test_missing_or_bad_set_at_still_alerts(self):
+        for at in (None, "not a date"):
+            self.assertIsNotNone(mg.clock_over_cap_alert(self.state(at), 2457, uptime_s=9999))
+
+
 class SafeWrite(unittest.TestCase):
     def test_replaces_a_symlink_instead_of_following_it(self):
         with tempfile.TemporaryDirectory() as td:
